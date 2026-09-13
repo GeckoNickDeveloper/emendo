@@ -9,9 +9,9 @@ from ._imu import IMU
 from ._imu_config import IMUConfig
 from ._sampling_config import SamplingConfig
 from ._sensor_config import SensorConfig
-from ._accelerometer_sensor_config import AccelerometerConfig
-from ._gyroscope_sensor_config import GyroscopeConfig
-from ._magnetometer_sensor_config import MagnetometerConfig
+from ._accelerometer_config import AccelerometerConfig
+from ._gyroscope_config import GyroscopeConfig
+from ._magnetometer_config import MagnetometerConfig
 ## Implementations
 
 # Export
