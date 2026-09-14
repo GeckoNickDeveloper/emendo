@@ -1,6 +1,7 @@
 # Imports
 from . import Device
+from .. import AccelerometerConfig
 
 # Implementation
-class AccelerometerDevice(Device):
+class Accelerometer(Device[AccelerometerConfig]):
     pass

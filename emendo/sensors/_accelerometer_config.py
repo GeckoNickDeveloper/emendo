@@ -1,22 +1,14 @@
 # Imports
 from dataclasses import dataclass
-from typing import Optional
 import numpy as np
 
 from . import SensorConfig
-from .noises import NoiseConfig
 
 # Implementation
-@dataclass(frozen = True)
+@dataclass(frozen = True, kw_only = True)
 class AccelerometerConfig(SensorConfig):
-    """
-        noise: [
-            {kind, density, f_ref, f_low}, ... ]     §8.4
-        bias: [bx, by, bz]
-        saturation: float | null                          §8.5
-        decimation: int
-    """
-    noise: NoiseConfig
-    bias: np.ndarray # [bx, by, bz]
-    saturation: Optional[float]
-    decimation: int
+    bias: tuple[float, float, float] = (0.0, 0.0, 0.0)   # m/s²
+
+    def __post_init__(self):
+        super().__post_init__()
+        ...  # flag saturation < g as degenerate (§8.5)

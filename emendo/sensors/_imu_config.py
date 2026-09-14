@@ -12,4 +12,4 @@ class IMUConfig:
     sampling: SamplingConfig
     accelerometer: AccelerometerConfig
     gyroscope: GyroscopeConfig
-    magnetometer: MagnetometerConfig
+    magnetometer: MagnetometerConfig       # field order = §8.7 spawn order

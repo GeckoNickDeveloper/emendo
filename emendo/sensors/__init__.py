@@ -1,6 +1,6 @@
 # API
 ## Modules
-from . import contraints
+from . import constraints
 from . import devices
 from . import generators
 from . import noises
@@ -17,7 +17,7 @@ from ._magnetometer_config import MagnetometerConfig
 # Export
 __all__ = [
     # Modules
-    'contraints',
+    'constraints',
     'devices',
     'generators',
     'noises',

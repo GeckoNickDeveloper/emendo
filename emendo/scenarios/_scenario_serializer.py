@@ -1,13 +1,15 @@
 # Imports
-from typing import Dict
 from . import Scenario
+from ..sensors.generators import GeneratorData
 
 # Implementation
 class ScenarioSerializer:
-    @classmethod
-    def from_dict(dict: Dict) -> Scenario:
+    @staticmethod
+    def to_dict(scenario: Scenario) -> dict:
         pass
-    
-    @classmethod
-    def to_dict(scenario: Scenario) -> Dict:
+    @staticmethod
+    def from_dict(d: dict) -> Scenario:
+        pass
+    @staticmethod
+    def keyframes_hash(data: GeneratorData) -> str:
         pass

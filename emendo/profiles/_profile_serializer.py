@@ -1,13 +1,11 @@
 # Imports
-from typing import Dict
 from . import Profile
 
 # Implementation
 class ProfileSerializer:
-    @classmethod
-    def from_dict(dict: Dict) -> Profile:
+    @staticmethod
+    def to_dict(profile: Profile) -> dict:
         pass
-    
-    @classmethod
-    def to_dict(profile: Profile) -> Dict:
+    @staticmethod
+    def from_dict(d: dict) -> Profile:
         pass

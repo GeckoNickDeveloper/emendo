@@ -1,15 +1,15 @@
 # API
 ## Classes
 from ._device import Device
-from ._accelerometer_device import AccelerometerDevice
-from ._gyroscope_device import GyroscopeDevice
-from ._magnetometer_device import MagnetometerDevice
+from ._accelerometer_device import Accelerometer
+from ._gyroscope_device import Gyroscope
+from ._magnetometer_device import Magnetometer
 
 # Export
 __all__ = [
     # Classes
     'Device',
-    'AccelerometerDevice',
-    'GyroscopeDevice',
-    'MagnetometerDevice',
+    'Accelerometer',
+    'Gyroscope',
+    'Magnetometer',
 ]

@@ -1,6 +1,7 @@
 # Imports
 from . import Device
+from .. import GyroscopeConfig
 
 # Implementation
-class GyroscopeDevice(Device):
+class Gyroscope(Device[GyroscopeConfig]):
     pass

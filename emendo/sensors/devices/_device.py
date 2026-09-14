@@ -1,11 +1,30 @@
 # Imports
-from abc import ABC
-from typing import TypeVar, Generic
-
-from .. import SensorConfig
+from abc import ABC, abstractmethod
+from .. import SensorConfig, SamplingConfig
 
 # Implementation
-TConfig = TypeVar("TConfig", bound = SensorConfig)
+class Device[TConfig: SensorConfig](ABC):
+    def __init__(self, config: TConfig, sampling: SamplingConfig):
+        pass
 
-class Device(ABC, Generic[TConfig]):
-    config: TConfig
+    #@property @abstractmethod
+    #def channel(self) -> str
+    #@property @abstractmethod
+    #def units(self) -> str
+
+    def measure(self, ideal_body, t, rng):     # never overridden
+        pass
+
+    @abstractmethod
+    def _apply_offsets(self, x):
+        pass
+    @abstractmethod
+    def _apply_nonlinear(self, x):
+        pass
+
+    def _noise(self, shape, rng):
+        pass
+    def _antialias(self, x):
+        pass
+    def _decimate(self, x):
+        pass
