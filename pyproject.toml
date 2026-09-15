@@ -27,3 +27,6 @@ docs = [
     "sphinx-autodoc-typehints",
     "myst-parser"
 ]
+
+[tool.pytest.ini_options]
+markers = ["integration: requires a third-party package (deselect with -m 'not integration')"]

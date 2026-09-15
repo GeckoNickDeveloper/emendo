@@ -18,7 +18,7 @@ from ._ground_truth import (
     GroundTruthSample,
     GroundTruth
 )
-from ._imu import IMU
+from ._imu import IMU, IMUMeasurement
 
 # Export
 __all__ = [
@@ -45,5 +45,6 @@ __all__ = [
     'GroundTruthSample',
     'GroundTruth',
     
+    'IMUMeasurement',
     'IMU',
 ]
