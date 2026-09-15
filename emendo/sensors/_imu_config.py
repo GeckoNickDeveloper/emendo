@@ -8,7 +8,7 @@ from ._magnetometer_config import MagnetometerConfig
 
 # Implementation
 @dataclass(frozen = True)
-class ImuConfig:
+class IMUConfig:
     sampling: SamplingConfig
     accelerometer: AccelerometerConfig
     gyroscope: GyroscopeConfig

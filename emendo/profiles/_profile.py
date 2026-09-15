@@ -1,6 +1,6 @@
 # Imports
 from dataclasses import dataclass
-from ..sensors import ImuConfig
+from ..sensors import IMUConfig
 
 # Implementation
 @dataclass(frozen = True)
@@ -29,5 +29,5 @@ class Profile:
     version: str
     description: str
     
-    config: ImuConfig
+    config: IMUConfig
     

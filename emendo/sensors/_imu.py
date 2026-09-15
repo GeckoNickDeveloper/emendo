@@ -1,10 +1,10 @@
 # Imports
-from . import ImuConfig
+from . import IMUConfig
 from .devices import Device
 
 # Implementation
-class Imu:
-    def __init__(self, config: ImuConfig):
+class IMU:
+    def __init__(self, config: IMUConfig):
         pass
     def measure(self, sample: GroundTruthSample, seed: int) -> Measurements:
         pass

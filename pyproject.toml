@@ -7,6 +7,7 @@ name = "emendo"
 version = "0.0.1"
 description = "Short description"
 authors = [{name = "Nicholas Kania"}]
+requires-python = ">=3.12"
 dependencies = [
     "numpy>=2.4",
     "scipy>=1.17",
