@@ -1,9 +1,9 @@
 # Imports
 from dataclasses import dataclass
-from . import Zone
+from ._zone import Zone
 
 # Implementation
-@dataclass(frozen=True, kw_only=True)
+@dataclass(frozen = True, kw_only = True)
 class Limits:
     max_velocity: float
     max_acceleration: float

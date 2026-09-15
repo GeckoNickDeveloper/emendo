@@ -10,7 +10,7 @@ from ._sensor_config import SensorConfig
 from ._accelerometer_config import AccelerometerConfig
 from ._gyroscope_config import GyroscopeConfig
 from ._magnetometer_config import MagnetometerConfig
-from ._imu_config import IMUConfig
+from ._imu_config import ImuConfig
 ## Impl
 from ._ground_truth import (
     IdealChannels,
@@ -18,7 +18,7 @@ from ._ground_truth import (
     GroundTruthSample,
     GroundTruth
 )
-from ._imu import IMU
+from ._imu import Imu
 
 # Export
 __all__ = [
@@ -37,7 +37,7 @@ __all__ = [
     'GyroscopeConfig',
     'MagnetometerConfig',
     
-    'IMUConfig',
+    'ImuConfig',
     
     ## Impl
     'IdealChannels',
@@ -45,6 +45,6 @@ __all__ = [
     'GroundTruthSample',
     'GroundTruth',
     
-    'IMU',
+    'Imu',
     
 ]

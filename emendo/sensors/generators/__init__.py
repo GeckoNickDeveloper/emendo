@@ -1,8 +1,8 @@
 # API
 ## Config
-from ._generator_data import (
+from ._authored_data import (
     Timeline,
-    GeneratorData,
+    AuthoredData,
 )
 from ._generator_config import GeneratorConfig
 ## Abstract
@@ -17,7 +17,7 @@ __all__ = [
     # Classes
     ## Config
     'Timeline',
-    'GeneratorData',
+    'AuthoredData',
     'GeneratorConfig',
 
     ## Abstract

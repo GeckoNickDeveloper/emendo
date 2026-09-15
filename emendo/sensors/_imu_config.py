@@ -1,14 +1,14 @@
 # Imports
 from dataclasses import dataclass
 
-from . import SamplingConfig
-from . import AccelerometerConfig
-from . import GyroscopeConfig
-from . import MagnetometerConfig
+from ._sampling_config import SamplingConfig
+from ._accelerometer_config import AccelerometerConfig
+from ._gyroscope_config import GyroscopeConfig
+from ._magnetometer_config import MagnetometerConfig
 
 # Implementation
 @dataclass(frozen = True)
-class IMUConfig:
+class ImuConfig:
     sampling: SamplingConfig
     accelerometer: AccelerometerConfig
     gyroscope: GyroscopeConfig

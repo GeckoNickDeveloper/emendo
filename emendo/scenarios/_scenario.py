@@ -6,7 +6,7 @@ from ..sensors.constraints import Limits
 # Implementation
 @dataclass(frozen=True)
 class Scenario:
-    schema: int
+    schema_version: int
     name: str
     version: str
     description: str

@@ -1,6 +1,6 @@
 # Imports
 from dataclasses import dataclass
-from ..sensors import IMUConfig
+from ..sensors import ImuConfig
 
 # Implementation
 @dataclass(frozen = True)
@@ -24,10 +24,10 @@ class Profile:
         gyroscope:      as above
         magnetometer:   as above, plus hard_iron, soft_iron
     """
-    schema: int
+    schema_version: int
     name: str
     version: str
     description: str
     
-    config: IMUConfig
+    config: ImuConfig
     

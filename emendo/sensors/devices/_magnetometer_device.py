@@ -1,6 +1,6 @@
 # Imports
-from . import Device
-from .. import MagnetometerConfig
+from ._device import Device
+from .._magnetometer_config import MagnetometerConfig
 
 # Implementation
 class Magnetometer(Device[MagnetometerConfig]):

@@ -1,11 +1,13 @@
 # Imports
 from abc import ABC, abstractmethod
 import numpy as np
-from . import GeneratorData, GeneratorConfig
+
+from ._authored_data import AuthoredData
+from ._generator_config import GeneratorConfig
 
 # Implementation
 class KinematicGenerator(ABC):
-    def __init__(self, data: GeneratorData, config: GeneratorConfig):
+    def __init__(self, data: AuthoredData, config: GeneratorConfig):
         pass
 
     @abstractmethod

@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import numpy as np
 
-from . import SensorConfig
+from ._sensor_config import SensorConfig
 
 # Implementation
 @dataclass(frozen = True, kw_only = True)

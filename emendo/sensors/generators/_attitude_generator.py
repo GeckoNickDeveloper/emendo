@@ -3,6 +3,9 @@ from abc import ABC, abstractmethod
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from ._authored_data import AuthoredData
+from ._generator_config import GeneratorConfig
+
 # Implementation
 class AttitudeGenerator(ABC):
     @abstractmethod

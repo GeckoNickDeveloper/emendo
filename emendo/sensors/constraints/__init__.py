@@ -2,7 +2,8 @@
 ## Config
 from ._zone import Zone
 from ._limits import Limits
-from ._constraint_report import ConstraintReport
+from ._report import ConstraintReport
+from ._flags import Violation
 
 # Export
 __all__ = [
@@ -10,4 +11,5 @@ __all__ = [
     'Zone',
     'Limits',
     'ConstraintReport',
+    'Violation',
 ]

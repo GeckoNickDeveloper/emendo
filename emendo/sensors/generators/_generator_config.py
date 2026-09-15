@@ -2,12 +2,12 @@
 from dataclasses import dataclass
 import numpy as np
 
-from . import GeneratorData
+from ._authored_data import AuthoredData
 
 # Implementation
 @dataclass(frozen = True, kw_only = True)
 class GeneratorConfig:
-    data: GeneratorData
+    authored: AuthoredData
     kinematic: str
     attitude: str
     magnetic: str

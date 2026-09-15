@@ -1,11 +1,9 @@
 # Imports
-from . import (
-    NoiseConfig,
-    Noise
-)
+from ._noise_config import NoiseConfig
+from ._noise import Noise
 
 # Implementation
-class NoiseFactory:
+class NoiseRegistry:
     @staticmethod
     def create(config: NoiseConfig) -> Noise:  # the config, not a component
         pass

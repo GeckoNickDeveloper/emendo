@@ -1,6 +1,6 @@
 # Imports
-from . import Device
-from .. import AccelerometerConfig
+from ._device import Device
+from .._accelerometer_config import AccelerometerConfig
 
 # Implementation
 class Accelerometer(Device[AccelerometerConfig]):

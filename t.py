@@ -13,7 +13,7 @@ from emendo.sensors.generators import (
     EndpointConditions,
     Generator,
     GeneratorConfig,
-    GeneratorData,
+    AuthoredData,
     Timeline,
 )
 
@@ -38,7 +38,7 @@ def build(position_t, position, attitude_deg, *, mode="independent",
     if attitude.ndim == 1:
         attitude = np.tile(attitude, (len(attitude_t), 1))
     roll = np.zeros(len(attitude_t)) if roll_deg is None else np.asarray(roll_deg, float)
-    data = GeneratorData(
+    data = AuthoredData(
         anchor=ANCHOR,
         date=DATE,
         position=Timeline.vector(position_t, position),
@@ -47,7 +47,7 @@ def build(position_t, position, attitude_deg, *, mode="independent",
         orientation_mode=mode,
     )
     config = GeneratorConfig(
-        data=data,
+        authored=data,
         spline_order=order,
         endpoint_conditions=EndpointConditions(*endpoints),
     )
@@ -203,7 +203,7 @@ rejects("roll timeline with three columns",
 rejects("unsupported spline order",
         lambda: GeneratorConfig(data=build.__defaults__ and None, spline_order=4)
         if False else GeneratorConfig(
-            data=GeneratorData(
+            authored=AuthoredData(
                 anchor=ANCHOR, date=DATE,
                 position=Timeline.vector([0.0, 1.0], [[0, 0, 0], [1, 0, 0]]),
                 roll=Timeline.scalar([0.0, 1.0], [0.0, 0.0]),
@@ -211,14 +211,14 @@ rejects("unsupported spline order",
                 orientation_mode="independent"),
             spline_order=4))
 rejects("timelines ending at different times",
-        lambda: GeneratorData(
+        lambda: AuthoredData(
             anchor=ANCHOR, date=DATE,
             position=Timeline.vector([0.0, 5.0], [[0, 0, 0], [1, 0, 0]]),
             roll=Timeline.scalar([0.0, 4.0], [0.0, 0.0]),
             attitude=Timeline.vector([0.0, 4.0], [[0, 0, 0], [0, 0, 0]]),
             orientation_mode="independent"))
 rejects("out-of-epoch date",
-        lambda: Generator(GeneratorConfig(data=GeneratorData(
+        lambda: Generator(GeneratorConfig(authored=AuthoredData(
             anchor=ANCHOR, date=1999.0,
             position=Timeline.vector([0.0, 1.0], [[0, 0, 0], [1, 0, 0]]),
             roll=Timeline.scalar([0.0, 1.0], [0.0, 0.0]),

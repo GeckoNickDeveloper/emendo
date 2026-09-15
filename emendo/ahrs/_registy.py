@@ -1,5 +1,5 @@
 # Imports
-from . import Estimator
+from ._estimator import Estimator
 
 # Implementation
 class EstimatorRegistry:

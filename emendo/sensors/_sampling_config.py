@@ -12,4 +12,4 @@ class SamplingConfig:
     """
     frequency: float
     oversampling: int
-    anti_aliasing: bool      # True: perform anti-aliasing
+    aliasing: bool      # True: do not perform anti-aliasing

@@ -5,7 +5,7 @@ from ._noise_config import NoiseConfig
 from ._noise import Noise
 ## Impl
 ## Factory
-from ._noise_factory import NoiseFactory
+from ._noise_registry import NoiseRegistry
 
 # Export
 __all__ = [
@@ -19,5 +19,5 @@ __all__ = [
     ## Impl
     
     ## Factory
-    'NoiseFactory'
+    'NoiseRegistry'
 ]

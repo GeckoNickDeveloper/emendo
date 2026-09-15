@@ -1,16 +1,19 @@
 # Imports
 from abc import ABC, abstractmethod
-from .. import SensorConfig, SamplingConfig
+from .._sensor_config import SensorConfig
+from .._sampling_config import SamplingConfig
 
 # Implementation
 class Device[TConfig: SensorConfig](ABC):
     def __init__(self, config: TConfig, sampling: SamplingConfig):
         pass
 
-    #@property @abstractmethod
-    #def channel(self) -> str
-    #@property @abstractmethod
-    #def units(self) -> str
+    @property @abstractmethod
+    def channel(self) -> str:
+        pass
+    @property @abstractmethod
+    def units(self) -> str:
+        pass
 
     def measure(self, ideal_body, t, rng):     # never overridden
         pass

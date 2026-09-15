@@ -1,5 +1,5 @@
 # Imports
-from . import Profile
+from ._profile import Profile
 
 # Implementation
 class ProfileSerializer:

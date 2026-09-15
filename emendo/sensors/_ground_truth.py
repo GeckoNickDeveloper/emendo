@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import numpy as np
 
-from .generators._generator import Generator
+from .generators import Generator
 
 # Implementation
 @dataclass(frozen = True, kw_only = True)

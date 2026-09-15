@@ -1,10 +1,8 @@
 # Imports
-from . import (
-    GeneratorConfig,
-    KinematicGenerator,
-    AttitudeGenerator,
-    MagneticGenerator
-)
+from ._generator_config import GeneratorConfig
+from ._kinematic_generator import KinematicGenerator
+from ._attitude_generator import AttitudeGenerator
+from ._magnetic_generator import MagneticGenerator
 
 # Implementation
 class Generator:

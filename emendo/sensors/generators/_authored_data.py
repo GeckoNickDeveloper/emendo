@@ -15,7 +15,7 @@ class Timeline:
 
 
 @dataclass(frozen=True, kw_only=True)
-class GeneratorData:
+class AuthoredData:
     anchor: tuple[float, float, float]     # lat, lon, alt
     date: float                            # decimal year
     position: Timeline                     # values (K,3) ENU metres
