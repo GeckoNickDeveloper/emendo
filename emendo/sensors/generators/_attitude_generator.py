@@ -1,6 +1,7 @@
 # Imports
 from abc import ABC, abstractmethod
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 # Implementation
 class AttitudeGenerator(ABC):
@@ -9,10 +10,4 @@ class AttitudeGenerator(ABC):
         pass
     @abstractmethod
     def angular_rate(self, t) -> np.ndarray:
-        pass
-
-
-class MagneticGenerator(ABC):
-    @abstractmethod
-    def magnetic(self, position) -> np.ndarray:    # (N,3) ENU, §5.8
         pass

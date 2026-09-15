@@ -5,14 +5,20 @@ from . import devices
 from . import generators
 from . import noises
 ## Config
-from ._imu import IMU
-from ._imu_config import IMUConfig
 from ._sampling_config import SamplingConfig
 from ._sensor_config import SensorConfig
 from ._accelerometer_config import AccelerometerConfig
 from ._gyroscope_config import GyroscopeConfig
 from ._magnetometer_config import MagnetometerConfig
-## Implementations
+from ._imu_config import IMUConfig
+## Impl
+from ._ground_truth import (
+    IdealChannels,
+    Reference,
+    GroundTruthSample,
+    GroundTruth
+)
+from ._imu import IMU
 
 # Export
 __all__ = [
@@ -23,13 +29,22 @@ __all__ = [
     'noises',
     
     # Classes
-    'IMU',
-    'IMUConfig',
-    
+    ## Config
     'SamplingConfig',
     
     'SensorConfig',
     'AccelerometerConfig',
     'GyroscopeConfig',
     'MagnetometerConfig',
+    
+    'IMUConfig',
+    
+    ## Impl
+    'IdealChannels',
+    'Reference',
+    'GroundTruthSample',
+    'GroundTruth',
+    
+    'IMU',
+    
 ]
