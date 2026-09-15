@@ -1,5 +1,5 @@
 # API
-from ._main import main
+from .__main__ import main
 
 # Export
 __all__ = [

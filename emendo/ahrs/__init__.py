@@ -1,7 +1,7 @@
 # API
 ## Classes
 from ._estimator import Estimator
-from ._registy import EstimatorRegistry
+from ._registry import EstimatorRegistry
 
 # Export
 __all__ = [

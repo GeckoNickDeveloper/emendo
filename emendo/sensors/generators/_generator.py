@@ -6,9 +6,9 @@ from ._magnetic_generator import MagneticGenerator
 
 # Implementation
 class Generator:
-    _kinematic_map: dict[str, type[KinematicGenerator]]
-    _attitude_map:  dict[str, type[AttitudeGenerator]]
-    _magnetic_map:  dict[str, type[MagneticGenerator]]
+    _kinematic_map: dict[str, type[KinematicGenerator]] = {}
+    _attitude_map:  dict[str, type[AttitudeGenerator]] = {}
+    _magnetic_map:  dict[str, type[MagneticGenerator]] = {}
 
     def __init__(self, config: GeneratorConfig):  # the solve happens here
         pass

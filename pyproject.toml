@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.scripts]
-emendo-cli = "emendo.cli:main"
+emendo = "emendo.cli:main"
 
 [project.optional-dependencies]
 dev = [

@@ -4,7 +4,7 @@ from .devices import Device
 from ._ground_truth import GroundTruthSample
 
 # Implementation
-class Measurement: pass
+class Measurements: pass
 
 class IMU:
     def __init__(self, config: IMUConfig):
