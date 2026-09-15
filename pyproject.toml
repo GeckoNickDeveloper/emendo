@@ -14,6 +14,9 @@ dependencies = [
     "pygeomag",
 ]
 
+[project.scripts]
+emendo-cli = "emendo.cli:main"
+
 [project.optional-dependencies]
 dev = [
     "pytest",

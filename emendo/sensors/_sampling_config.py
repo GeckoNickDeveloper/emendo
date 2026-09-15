@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 
 # Implementation
-@dataclass(frozen = True)
+@dataclass(frozen = True, kw_only = True)
 class SamplingConfig:
     """
     sampling:

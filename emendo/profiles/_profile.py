@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from ..sensors import IMUConfig
 
 # Implementation
-@dataclass(frozen = True)
+@dataclass(frozen = True, kw_only = True)
 class Profile:
     """
         schema_version
@@ -17,7 +17,7 @@ class Profile:
             aliasing
 
         accelerometer:
-            noise: [ {kind, density, f_ref, f_low}, ... ]     §8.4
+            noise:                                        See §4.3.
             bias: [bx, by, bz]
             saturation: float | null                          §8.5
             decimation: int

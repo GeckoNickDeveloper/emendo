@@ -8,14 +8,16 @@ class Device[TConfig: SensorConfig](ABC):
     def __init__(self, config: TConfig, sampling: SamplingConfig):
         pass
 
-    @property @abstractmethod
+    @property
+    @abstractmethod
     def channel(self) -> str:
         pass
-    @property @abstractmethod
+    @property
+    @abstractmethod
     def units(self) -> str:
         pass
 
-    def measure(self, ideal_body, t, rng):     # never overridden
+    def measure(self, ideal_body, t, seeds):     # never overridden
         pass
 
     @abstractmethod
@@ -25,7 +27,7 @@ class Device[TConfig: SensorConfig](ABC):
     def _apply_nonlinear(self, x):
         pass
 
-    def _noise(self, shape, rng):
+    def _noise(self, n: int, seeds):
         pass
     def _antialias(self, x):
         pass

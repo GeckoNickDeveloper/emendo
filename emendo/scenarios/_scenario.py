@@ -4,7 +4,7 @@ from ..sensors.generators import GeneratorConfig
 from ..sensors.constraints import Limits
 
 # Implementation
-@dataclass(frozen=True)
+@dataclass(frozen = True, kw_only = True)
 class Scenario:
     schema_version: int
     name: str

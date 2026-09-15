@@ -5,5 +5,5 @@ import numpy as np
 # Implementation
 class Noise(ABC):
     @abstractmethod
-    def generate(self, shape, f_os, rng) -> np.ndarray:
+    def generate(self, n: int, f_os: float, rng) -> np.ndarray:
         pass

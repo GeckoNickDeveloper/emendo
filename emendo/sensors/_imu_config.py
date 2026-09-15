@@ -7,7 +7,7 @@ from ._gyroscope_config import GyroscopeConfig
 from ._magnetometer_config import MagnetometerConfig
 
 # Implementation
-@dataclass(frozen = True)
+@dataclass(frozen = True, kw_only = True)
 class IMUConfig:
     sampling: SamplingConfig
     accelerometer: AccelerometerConfig
