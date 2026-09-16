@@ -26,22 +26,6 @@ markers apply.
 # Imports
 
 # Implementation
-class Orientation:                      # namespace, no instantiation
-    """
-    AuthoredData.orientation_mode (§4.4). AUTHORED.
-
-    §0.3 — this lives in scenario.json rather than the run block because it
-    changes what the authored attitude data MEANS, not how it is sampled.
-    Under "independent" the attitude Timeline is the attitude. Under
-    "velocity_aligned" it is a roll offset about a heading derived from the
-    trajectory, and the attitude Timeline's pitch and yaw are ignored.
-    """
-    MODES = (
-        "independent",          # attitude Timeline is used as authored
-        "velocity_aligned",     # heading from velocity; §5.6 fallback chain
-    )
-
-
 class Endpoints:                        # namespace, no instantiation
     """
     GeneratorConfig.endpoint_start / .endpoint_end (§4.2). AUTHORED.

@@ -14,18 +14,44 @@ Tier 1 is not blocked, but they must be confirmed before a corpus is generated.
 
 # Implementation
 class Frames:                           # namespace, no instantiation
+    """
+    Coordinate frames. PUBLISHED (§4.8) — every one of these must appear in
+    output metadata, because a consumer who assumes a different convention will
+    misread every array in the file and get plausible numbers while doing it.
+    """
     WORLD              = "ENU"          # x East, y North, z Up
-    BODY               = "FRD-like"     # x forward, y right-ish, z per handedness
-                                        #   below; fixed to the vehicle
-    HANDEDNESS         = "right"
+    BODY               = "FLU"          # x Forward, y Left, z Up
+    BODY_AXES          = ("forward", "left", "up")
+    HANDEDNESS         = "right"        # both frames
 
-    # §7.1 — the ONLY place a world↔body crossing occurs is GroundTruth.evaluate,
-    # via Rotation.apply(..., inverse=True). Four call sites, no others.
-    GRAVITY_DIRECTION  = (0.0, 0.0, -1.0)   # world; magnitude from _physical.py
+    # FLU, NOT the aerospace FRD. Deliberate, and the reason is consistency
+    # with the world frame: ENU is z-up and right-handed, so a z-up body frame
+    # means both frames agree on which way is up, and a level east-facing body
+    # has an identity rotation. Pairing a z-up world with a z-down body is the
+    # mixed-convention trap §5.8 exists to prevent, one level up.
+    #
+    # An aerospace reader WILL expect FRD (x Forward, y Right, z Down) and will
+    # read every gyro sign backwards if they assume it. That is why BODY is
+    # published rather than documented.
+    #
+    # [VERIFIED: probed] VelocityAlignedAttitudeGenerator builds the triad as
+    # y = up x forward, z = forward x y. Flying east that gives y = (0,1,0) =
+    # north = the pilot's LEFT, and z = (0,0,1) = up. Confirmed numerically
+    # rather than asserted; the cross-product ORDER is what decides it, and
+    # swapping it mirrors the body frame and inverts every gyro sign.
 
-    # ENU, not NED. Heading is measured from EAST toward NORTH (counter-
-    # clockwise seen from above), NOT from north clockwise. Aerospace texts
-    # assume NED and their heading differs by  psi_NED = 90° - psi_ENU.
+    # §7.1 — the ONLY place a world<->body crossing occurs is
+    # GroundTruth.evaluate, via Rotation.apply(..., inverse=True). Four call
+    # sites, no others. A .apply outside _ground_truth.py is a defect by
+    # inspection, which makes it the cheapest invariant in the project to grep
+    # for in CI.
+    GRAVITY_DIRECTION  = (0.0, 0.0, -1.0)   # world; magnitude from physical.py
+
+    # ENU, not NED. Heading is measured from EAST toward NORTH — counter-
+    # clockwise seen from above — NOT from north clockwise. Aerospace texts
+    # assume NED, and their heading differs by psi_NED = 90 deg - psi_ENU.
+    # Anyone cross-checking a result against such a text needs that relation,
+    # so it lives here rather than in whichever file rediscovers it.
     HEADING_REFERENCE  = "east"
     HEADING_POSITIVE   = "counter-clockwise"
 
