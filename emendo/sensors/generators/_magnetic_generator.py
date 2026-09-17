@@ -36,6 +36,18 @@ class MagneticGenerator(ABC):
     a magnitude check cannot catch.
     """
 
+    #: Whether the field model considers this anchor degenerate for magnetic
+    #: heading. Declared on the INTERFACE, not left to one implementation, so
+    #: GroundTruth can read them without getattr and so "does this field model
+    #: have degenerate regions" is part of the contract rather than an accident
+    #: of pygeomag exposing the flags.
+    #:
+    #: Set in __init__ by implementations that can determine them; the defaults
+    #: mean "no degeneracy known", which is the honest answer for a model that
+    #: does not check.
+    in_blackout_zone: bool = False
+    in_caution_zone: bool = False
+
     def __init__(self, data: AuthoredData, config: GeneratorConfig):
         self.data: AuthoredData = data
         self.config: GeneratorConfig = config

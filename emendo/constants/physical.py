@@ -94,21 +94,18 @@ class Gravity:                          # namespace, no instantiation
     GAMMA_POLE exists SOLELY to make the Somigliana identity checkable. Nothing
     computes with it. Do not remove it as unused.
 
-    WHY SECOND ORDER, NOT THIRD — error budget at the 50 km ceiling, worst case:
-        2nd-order truncation (this model)    ~3e-5  m/s^2
+    WHY SECOND ORDER AND NOT THIRD — [VERIFIED: computed] at the 50 km ceiling:
+        linear correction                    1.54e-1 m/s^2
+        2nd-order term (kept)                1.81e-3 m/s^2
+        3rd-order term (dropped)             1.89e-5 m/s^2
         anchor-fixed gravity (§5.7)          ~1e-3  m/s^2
-        ellipsoid vs real geoid              ~1e-3  m/s^2 (1e-2 over orogeny)
-    Third order contributes ~30x below the §5.7 simplification already
-    accepted, and its coefficient is not in TR8350.2 — adding it would trade a
-    citable constant for a derived one. The term that would actually buy
-    accuracy is evaluating gravity ALONG the trajectory rather than once at the
-    anchor, which attacks the 1e-3 error; that is a §5.7 change and costs the
-    "gravity is constant per scenario" invariant.
-
-    §5.7 — gravity is a function of the ANCHOR, evaluated once at GravityModel
-    construction. It does not vary along the trajectory. A scenario spanning
-    enough latitude for that to matter is already outside the local-tangent-
-    plane assumption the ENU world frame rests on.
+        ellipsoid vs real geoid              ~1e-3  m/s^2
+    Truncating at second order leaves ~1.9e-5, roughly 50x below the §5.7
+    simplification already accepted, and the third-order coefficient is not in
+    TR8350.2 — adding it would trade a citable constant for a derived one.
+    Dropping the SECOND-order term would cost 1.8e-3, ~180x a tactical
+    accelerometer's noise floor, as a constant offset indistinguishable from
+    instrument bias.
     """
     GAMMA_EQUATOR      = 9.7803253359           # gamma_e, m/s^2
     GAMMA_POLE         = 9.8321849379           # gamma_p, m/s^2  (identity only)

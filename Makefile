@@ -24,7 +24,7 @@ check: install unit
 
 ## Everything, including third-party integration checks.
 test: install
-	$(PYTEST) -q
+	clear & $(PYTEST) -q
 
 ## Fast suite. Excludes anything needing a third-party package (§1.3 —
 ## the unit suite must stay runnable with the generation half uninstalled).
