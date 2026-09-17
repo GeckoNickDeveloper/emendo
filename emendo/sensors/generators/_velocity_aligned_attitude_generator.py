@@ -2,14 +2,22 @@
 """Attitude derived from the trajectory. selector = "velocity_aligned"."""
 
 # Imports
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 import numpy as np
 from scipy.spatial.transform import Rotation, RotationSpline
 
 from ...constants import conventions, ranges
 from ._attitude_generator import AttitudeGenerator
 from ._authored_data import AuthoredData
-from ._generator_config import GeneratorConfig
 from ._kinematic_generator import KinematicGenerator
+
+if TYPE_CHECKING:
+    # Annotation only. GeneratorConfig imports GeneratorRegistry, which imports
+    # this module — a real import here would close that loop. No generator ever
+    # CALLS into the config, so the dependency was never real.
+    from ._generator_config import GeneratorConfig
 
 # Implementation
 class VelocityAlignedAttitudeGenerator(AttitudeGenerator):
@@ -214,14 +222,14 @@ class VelocityAlignedAttitudeGenerator(AttitudeGenerator):
         matrices = np.stack([forward, left, upward], axis = -1)
         base = Rotation.from_matrix(matrices)
 
-        # Authored roll, about the BODY x-axis. Right-multiplication is what
-        # makes it body-frame: base takes body->world, so roll acts first, in
-        # the body frame.
+        # Authored roll, about the BODY x-axis.
         #
-        # [VERIFIED: probed] Flying north, base * roll leaves body x fixed at
-        # (0,1,0); roll * base moves it to (0,0,1), i.e. rolls about WORLD x.
+        # roll[:, None] because from_euler reads the LAST dimension as the
+        # sequence axes: a 1-D (N,) array is taken as one rotation with N axes,
+        # not N rotations about one axis. (N,1) is the correct spelling for a
+        # single-character sequence.
         roll = np.interp(t, self._roll_t, self._roll)
-        return base * Rotation.from_euler("x", roll, degrees = True)
+        return base * Rotation.from_euler("x", roll[:, None], degrees = True)
 
     def angular_rate_world(self, t) -> np.ndarray:
         """

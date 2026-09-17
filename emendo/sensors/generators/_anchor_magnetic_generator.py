@@ -1,13 +1,21 @@
 """Anchor-fixed magnetic field. selector = "anchor"."""
 
 # Imports
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
 import numpy as np
 from pygeomag import GeoMag
 
 from ...constants import conventions, physical
 from ._authored_data import AuthoredData
-from ._generator_config import GeneratorConfig
 from ._magnetic_generator import MagneticGenerator
+
+if TYPE_CHECKING:
+    # Annotation only. GeneratorConfig imports GeneratorRegistry, which imports
+    # this module — a real import here would close that loop. No generator ever
+    # CALLS into the config, so the dependency was never real.
+    from ._generator_config import GeneratorConfig
 
 # Implementation
 class AnchorMagneticGenerator(MagneticGenerator):

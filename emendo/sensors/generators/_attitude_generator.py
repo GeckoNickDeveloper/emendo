@@ -22,14 +22,21 @@ not incidental and is asserted in the facade.
 """
 
 # Imports
+from __future__ import annotations
+from typing import TYPE_CHECKING
 from abc import ABC, abstractmethod
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
 from ._authored_data import AuthoredData
-from ._generator_config import GeneratorConfig
 from ._kinematic_generator import KinematicGenerator
+
+if TYPE_CHECKING:
+    # Annotation only. GeneratorConfig imports GeneratorRegistry, which imports
+    # this module — a real import here would close that loop. No generator ever
+    # CALLS into the config, so the dependency was never real.
+    from ._generator_config import GeneratorConfig
 
 # Implementation
 class AttitudeGenerator(ABC):

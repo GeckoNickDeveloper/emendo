@@ -29,12 +29,19 @@ the same t give the same answer; the object accumulates nothing.
 """
 
 # Imports
+from __future__ import annotations
+from typing import TYPE_CHECKING
 from abc import ABC, abstractmethod
 
 import numpy as np
 
 from ._authored_data import AuthoredData
-from ._generator_config import GeneratorConfig
+
+if TYPE_CHECKING:
+    # Annotation only. GeneratorConfig imports GeneratorRegistry, which imports
+    # this module — a real import here would close that loop. No generator ever
+    # CALLS into the config, so the dependency was never real.
+    from ._generator_config import GeneratorConfig
 
 # Implementation
 class KinematicGenerator(ABC):
