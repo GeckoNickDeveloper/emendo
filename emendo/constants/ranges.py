@@ -125,6 +125,13 @@ class SamplingRanges:                   # namespace, no instantiation
     OVERSAMPLING       = (1, 64)            # int, shared across devices
     RATE_DIVISOR       = (1, 64)            # int, per-device (§8.6)
 
+    # [UNSOURCED] Butterworth order for the anti-alias filter. Floor 1 because
+    # a first-order filter is a legitimate thing to study even though it aliases
+    # badly; ceiling 10 because SOS form stays well conditioned there and higher
+    # orders buy little — the residual aliased power is ~4.8% at order 8 and
+    # falls slowly from there.
+    FILTER_ORDER       = (1, 10)
+
     # Total decimation = oversampling * rate_divisor, so the worst case is
     # 4096x. The §8.3 anti-alias filter MUST use second-order sections at that
     # ratio; ba form blows up numerically. The bound and the SOS requirement
