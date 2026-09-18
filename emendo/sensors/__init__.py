@@ -38,7 +38,7 @@ from ._ground_truth import (
     GroundTruth
 )
 ## Measurement
-from ._imu import IMU
+from ._imu import IMU, IMUMeasurement
 
 # Export
 __all__ = [
@@ -69,4 +69,5 @@ __all__ = [
 
     ## Measurement
     'IMU',
+    'IMUMeasurement'
 ]
