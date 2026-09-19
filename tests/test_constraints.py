@@ -32,7 +32,7 @@ from emendo.sensors.constraints import (
     ConstraintChecker, ConstraintReport, Limits, Violation, Zone,
 )
 from emendo.sensors.generators import (
-    AuthoredData, Generator, GeneratorConfig, Timeline,
+    AuthoredData, Generator, GeneratorConfig, Timeline, EndpointConditions
 )
 
 
@@ -58,7 +58,7 @@ def generator(east, duration=4.0, order=3, kinematic="cubic"):
                         attitude=timeline(t, np.zeros((east.size, 3))))
     config = GeneratorConfig(
         authored=data, kinematic=kinematic, attitude="spline", magnetic="anchor",
-        spline_order=order, endpoint_start="clamped", endpoint_end="clamped",
+        spline_order=order, endpoints=EndpointConditions()
     )
     return Generator(config)
 
@@ -278,7 +278,7 @@ def test_lateral_is_exact_for_a_curved_path():
                         attitude=timeline(t, np.zeros((7, 3))))
     gen = Generator(GeneratorConfig(
         authored=data, kinematic="cubic", attitude="spline", magnetic="anchor",
-        spline_order=3, endpoint_start="clamped", endpoint_end="clamped",
+        spline_order=3, endpoints=EndpointConditions(),
     ))
 
     fine = np.linspace(0.0, 4.0, 20001)

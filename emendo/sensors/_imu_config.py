@@ -20,7 +20,7 @@ from ._magnetometer_config import MagnetometerConfig
 from ._sampling_config import SamplingConfig
 
 # Implementation
-@dataclass(frozen = True, kw_only = True)
+@dataclass(frozen = True, kw_only = True, eq = False)
 class IMUConfig:
     """
     §16.6 applies: frozen with eq defaulting to True, and the sensor configs

@@ -105,8 +105,8 @@ class BSplineKinematicGenerator(KinematicGenerator):
         self._spline = make_interp_spline(
             t, values, k = k,
             bc_type = (
-                self._boundary(config.endpoint_start, width),
-                self._boundary(config.endpoint_end, width),
+                self._boundary(config.endpoints.start, width),
+                self._boundary(config.endpoints.end, width),
             ),
         )
 

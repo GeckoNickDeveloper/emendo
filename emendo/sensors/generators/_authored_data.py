@@ -26,6 +26,7 @@ than pre-empting the ruling.
 
 # Imports
 from dataclasses import dataclass
+import hashlib
 
 import numpy as np
 
@@ -33,7 +34,7 @@ from ...constants import physical, ranges
 from ...errors import ConfigurationError
 
 # Implementation
-@dataclass(frozen = True, kw_only = True)
+@dataclass(frozen = True, kw_only = True, eq = False)
 class Timeline:
     """
     A time series of authored values.
@@ -113,7 +114,7 @@ class Timeline:
             raise ConfigurationError("Timeline.values contains NaN or inf")
 
 
-@dataclass(frozen = True, kw_only = True)
+@dataclass(frozen = True, kw_only = True, eq = False)
 class AuthoredData:
     """
     The complete authored input to generation.
@@ -263,3 +264,44 @@ class AuthoredData:
         interpolant.
         """
         return float(max(self.position.t[-1], self.attitude.t[-1]))
+    
+    @property
+    def authored_hash(self) -> str:
+        """
+        Content hash of everything that determines the ground truth (§4.7).
+
+        [SPEC DIVERGENCE] §4.7 calls this keyframes_hash and puts it on
+        ScenarioSerializer. Renamed because it covers MORE than keyframes, and
+        moved because it is a property of this object rather than of
+        serialization — studio caches on it without going through a serializer.
+
+        WHAT IS IN IT, and why each: the position and attitude arrays are the
+        trajectory; the ANCHOR fixes gravity (§5.7) and the magnetic field
+        (§5.8); the DATE fixes the field's epoch. The same keyframes at a
+        different anchor produce a different ground truth, so two runs sharing
+        this hash are interchangeable and two that differ are not. That is the
+        property a cache key needs, and "keyframes only" would not have it.
+
+        WHAT IS NOT IN IT: the generation selectors, the spline order and the
+        endpoint conditions. Those live on GeneratorConfig and change the
+        trajectory too — but they are cheap to vary and are the axis §13.1's
+        controlled comparisons sweep, so a cache keyed on this hash plus those
+        fields is the useful shape. This answers "is it the same authored
+        input?", not "is it the same run?".
+
+        ORDER AND DTYPE ARE FROZEN. The digest depends on the order values are
+        fed in and on the exact bytes of each array — tobytes() is dtype- and
+        endianness-sensitive, so a (3,) float32 anchor and a float64 one hash
+        differently. Changing either silently invalidates every hash already
+        published. Arrays are cast to float64 explicitly rather than trusted to
+        already be, and the anchor and date go through the same cast.
+        """
+        digest = hashlib.sha256()
+        for array in (
+            self.position.t, self.position.values,
+            self.attitude.t, self.attitude.values,
+            np.asarray(self.anchor, dtype = float),
+            np.asarray([self.date], dtype = float),
+        ):
+            digest.update(np.ascontiguousarray(array, dtype = np.float64).tobytes())
+        return digest.hexdigest()

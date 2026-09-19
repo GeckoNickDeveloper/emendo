@@ -34,7 +34,7 @@ from emendo.sensors import (
     IMUConfig, IMUMeasurement, MagnetometerConfig, SamplingConfig,
 )
 from emendo.sensors.generators import (
-    AuthoredData, Generator, GeneratorConfig, Timeline,
+    AuthoredData, Generator, GeneratorConfig, Timeline, EndpointConditions
 )
 from emendo.sensors.noises import SilentNoiseConfig, WhiteNoiseConfig
 
@@ -88,7 +88,7 @@ def truth():
     )
     config = GeneratorConfig(
         authored=data, kinematic="cubic", attitude="spline", magnetic="anchor",
-        spline_order=3, endpoint_start="clamped", endpoint_end="clamped",
+        spline_order=3, endpoints=EndpointConditions()
     )
     return GroundTruth(Generator(config))
 

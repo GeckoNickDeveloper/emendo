@@ -34,6 +34,7 @@ from emendo.errors import ConfigurationError, InsufficientKeyframesError
 from emendo.sensors.generators import (
     AuthoredData,
     Generator,
+    EndpointConditions,
     GeneratorConfig,
     GeneratorRegistry,
     Timeline,
@@ -71,15 +72,12 @@ def authored(n_pos=8, duration=10.0, moving=True, n_att=None):
 
 
 def config(kinematic="cubic", attitude="spline", magnetic="anchor",
-           order=3, data=None, endpoint_start="clamped", endpoint_end="clamped"):
+           order=3, data=None, endpoints=None):
     return GeneratorConfig(
         authored=data or authored(),
-        kinematic=kinematic,
-        attitude=attitude,
-        magnetic=magnetic,
+        kinematic=kinematic, attitude=attitude, magnetic=magnetic,
         spline_order=order,
-        endpoint_start=endpoint_start,     # the PARAMETER, not "clamped"
-        endpoint_end=endpoint_end,         # likewise
+        endpoints=endpoints or EndpointConditions(),
     )
 
 
@@ -179,12 +177,12 @@ def test_natural_endpoint_rejected_in_v1():
     an unknown string is a typo, an unsupported one is a capability gap.
     """
     with pytest.raises(ConfigurationError, match="endpoint"):
-        config(endpoint_start="natural")
+        config(endpoints=EndpointConditions(start="natural"))
 
 
 def test_unknown_endpoint_rejected():
     with pytest.raises(ConfigurationError, match="not in"):
-        config(endpoint_start="floating")
+        config(endpoints=EndpointConditions(start="floating"))
 
 
 @pytest.mark.parametrize("selector,order,need", [("cubic", 3, 4), ("quintic", 5, 6)])

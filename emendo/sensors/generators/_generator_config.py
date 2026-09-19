@@ -1,3 +1,4 @@
+# emendo/sensors/generators/_generator_config.py
 """
 Generation configuration — the authored data plus how to interpret it.
 
@@ -7,11 +8,11 @@ parameters that decide what trajectory it becomes. The same keyframes at
 spline_order 3 and 5 are two different trajectories, which is why §13.1 treats
 the pair as a controlled comparison.
 
-THE FOUR-WAY CHECK (§5.4). This is the only place where the selector, the
-spline order, the endpoint conditions and the keyframe count are all visible at
-once, so it is the only place three of those four questions can be answered.
-§5.4 requires the "enough knots" question have a DEFINED policy rather than
-surfacing as a scipy exception three layers down, and the policy is: reject, at
+THE FOUR-WAY CHECK (§5.4). This is the only place where the selector, the spline
+order, the endpoint conditions and the keyframe count are all visible at once,
+so it is the only place three of those four questions can be answered. §5.4
+requires the "enough knots" question have a DEFINED policy rather than surfacing
+as a scipy exception three layers down, and the policy is: reject, at
 deserialization, with both remedies named.
 
 WHY REJECT rather than pad or degrade. Padding with collinear keyframes invents
@@ -35,32 +36,34 @@ keeps this from being a cycle. The dependency in that direction was never real.
 # Imports
 from dataclasses import dataclass
 
-from ...constants import enumerations
 from ...errors import ConfigurationError, InsufficientKeyframesError
 from ._authored_data import AuthoredData
+from ._endpoint_conditions import EndpointConditions
 from ._generator_registry import GeneratorRegistry
 
 # Implementation
-@dataclass(frozen = True, kw_only = True)
+@dataclass(frozen = True, kw_only = True, eq = False)
 class GeneratorConfig:
     """
-    §16.6 applies here too: frozen with eq defaulting to True, holding an
-    AuthoredData that holds ndarrays. `==` raises rather than comparing.
+    eq = False (§16.6): holds an AuthoredData that holds ndarrays, so a
+    generated __eq__ would raise rather than compare. Nothing needs field-by-
+    field comparison — §4.7's keyframes_hash answers "same trajectory?" and
+    §12.3's cache keys use it rather than the object. frozen therefore buys
+    immutability, not hashability, which is what §2.8 actually wanted.
     """
     authored: AuthoredData
     kinematic: str
     attitude: str
     magnetic: str
     spline_order: int
-    endpoint_start: str                    # enumerations.Endpoints.CONDITIONS
-    endpoint_end: str
+    endpoints: EndpointConditions = EndpointConditions()
 
     def __post_init__(self):
         # ── 1. Selectors ──────────────────────────────────────────────────────
         #
-        # Validated by RESOLUTION, not against a list (§5.3). The registry
-        # raises KeyError naming what is registered, so there is no second
-        # vocabulary to keep in sync — the map's keys ARE the vocabulary.
+        # Validated by RESOLUTION, not against a list (§5.3). The registry raises
+        # KeyError naming what is registered, so there is no second vocabulary
+        # to keep in sync — the map's keys ARE the vocabulary.
         #
         # Resolution also yields the class the checks below need, so this is not
         # merely a validation step. The attitude and magnetic calls ARE pure
@@ -71,23 +74,12 @@ class GeneratorConfig:
         GeneratorRegistry.attitude_class(self.attitude)
         GeneratorRegistry.magnetic_class(self.magnetic)
 
-        endpoints = ((self.endpoint_start, "endpoint_start"),
-                     (self.endpoint_end, "endpoint_end"))
-
         # ── 2. Endpoint conditions — spellable? ───────────────────────────────
         #
-        # A closed vocabulary with no registry behind it — adding a condition
-        # means changing how every kinematic generator solves, not writing a
-        # class — so it validates against enumerations (§5.3's test).
-        #
-        # Two fields rather than one because a trajectory may legitimately start
-        # from rest and end in motion.
-        for value, name in endpoints:
-            if value not in enumerations.Endpoints.CONDITIONS:
-                raise ConfigurationError(
-                    f"{name} {value!r} not in "
-                    f"{enumerations.Endpoints.CONDITIONS}"
-                )
+        # Already done: EndpointConditions.__post_init__ checked both values
+        # against enumerations.Endpoints.CONDITIONS when it was constructed.
+        # Nesting them moved that check to where the pair lives, which is why
+        # this step is a comment rather than code.
 
         # ── 3. Spline order, against the resolved class ───────────────────────
         #
@@ -109,21 +101,22 @@ class GeneratorConfig:
 
         # ── 4. Endpoint conditions — supported? ───────────────────────────────
         #
-        # Step 2 asked what is SPELLABLE; this asks what the resolved generator
-        # can actually do. Two checks because they answer different questions —
-        # an unknown string is a typo, an unsupported one is a capability gap —
-        # and a reader hitting either message should know which.
+        # EndpointConditions asked what is SPELLABLE; this asks what the
+        # resolved generator can actually DO. Two checks because they answer
+        # different questions — an unknown string is a typo, an unsupported one
+        # is a capability gap — and a reader hitting either message should know
+        # which.
         #
         # [v1 RESTRICTION] Both concretes declare ("clamped",). "natural" is
-        # well defined at k=3 but ambiguous at k=5, where the literature
-        # disagrees on which two derivative orders to zero. Supporting it at one
+        # well defined at k=3 but ambiguous at k=5, and supporting it at one
         # order and not the other would make endpoint behaviour depend on
         # spline_order in a way no field expresses.
-        for value, name in endpoints:
+        for value, name in ((self.endpoints.start, "start"),
+                            (self.endpoints.end, "end")):
             if value not in kinematic_cls.SUPPORTED_ENDPOINTS:
                 raise ConfigurationError(
                     f"kinematic generator {self.kinematic!r} does not support "
-                    f"{name}={value!r}; it supports "
+                    f"endpoint_conditions.{name}={value!r}; it supports "
                     f"{kinematic_cls.SUPPORTED_ENDPOINTS}"
                 )
 
@@ -144,8 +137,7 @@ class GeneratorConfig:
         #
         # NOTE: AuthoredData already bounds its own duration and keyframe count
         # against TimelineRanges. Those are SCHEMA bounds on what may be
-        # authored and are checked there; nothing about them needs repeating
-        # here.
+        # authored and are checked there; nothing about them needs repeating.
         have = int(self.authored.position.t.size)
         need = kinematic_cls.minimum_keyframes(self.spline_order)
         if have < need:

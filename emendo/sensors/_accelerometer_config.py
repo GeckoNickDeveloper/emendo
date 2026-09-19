@@ -11,7 +11,7 @@ from ..errors import ConfigurationError
 from ._sensor_config import SensorConfig
 
 # Implementation
-@dataclass(frozen = True, kw_only = True)
+@dataclass(frozen = True, kw_only = True, eq = False)
 class AccelerometerConfig(SensorConfig):
     """
     Measures SPECIFIC FORCE in m/s^2, body frame.

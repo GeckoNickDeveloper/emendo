@@ -26,7 +26,7 @@ from ..errors import ConfigurationError
 from .noises import NoiseConfig
 
 # Implementation
-@dataclass(frozen = True, kw_only = True)
+@dataclass(frozen = True, kw_only = True, eq = False)
 class SensorConfig:
     """
     Base declaration. Not constructible — see the guard.

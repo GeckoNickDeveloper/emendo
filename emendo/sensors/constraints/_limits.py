@@ -21,7 +21,7 @@ from ...errors import ConfigurationError
 from ._zone import Zone
 
 # Implementation
-@dataclass(frozen = True, kw_only = True)
+@dataclass(frozen = True, kw_only = True, eq = False)
 class Limits:
     max_velocity: float | None = None              # m/s
     max_acceleration: float | None = None          # m/s^2, kinematic

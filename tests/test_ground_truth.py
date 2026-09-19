@@ -25,7 +25,7 @@ from scipy.spatial.transform import Rotation
 from emendo.constants import conventions, physical
 from emendo.sensors import GravityModel, GroundTruth
 from emendo.sensors.generators import (
-    AuthoredData, Generator, GeneratorConfig, Timeline,
+    AuthoredData, Generator, GeneratorConfig, Timeline, EndpointConditions
 )
 
 
@@ -56,7 +56,7 @@ def static_truth(roll=0.0, pitch=0.0, yaw=0.0, n=6):
     )
     config = GeneratorConfig(
         authored=data, kinematic="cubic", attitude="spline", magnetic="anchor",
-        spline_order=3, endpoint_start="clamped", endpoint_end="clamped",
+        spline_order=3,
     )
     return GroundTruth(Generator(config))
 
@@ -73,7 +73,7 @@ def moving_truth(attitude="spline", n=8):
                         position=timeline(t, pos), attitude=timeline(t, att))
     config = GeneratorConfig(
         authored=data, kinematic="cubic", attitude=attitude, magnetic="anchor",
-        spline_order=3, endpoint_start="clamped", endpoint_end="clamped",
+        spline_order=3, endpoints=EndpointConditions()
     )
     return GroundTruth(Generator(config))
 
@@ -327,7 +327,7 @@ def test_quat_ref_is_sign_continuous():
                         attitude=timeline(t, att))
     config = GeneratorConfig(
         authored=data, kinematic="cubic", attitude="spline", magnetic="anchor",
-        spline_order=3, endpoint_start="clamped", endpoint_end="clamped",
+        spline_order=3, endpoints=EndpointConditions(),
     )
     q = GroundTruth(Generator(config)).evaluate(
         np.linspace(0.0, DURATION, 201)).reference.quat_ref

@@ -15,7 +15,7 @@ from ...constants import ranges
 from ...errors import ConfigurationError
 
 # Implementation
-@dataclass(frozen = True, kw_only = True)
+@dataclass(frozen = True, kw_only = True, eq = False)
 class Zone:
     """Axis-aligned bounds in ENU metres, relative to the anchor."""
     x: tuple[float, float]                 # (min, max) east
