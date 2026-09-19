@@ -3,9 +3,8 @@ from ._estimator import Estimator
 
 # Implementation
 class EstimatorRegistry:
-    @staticmethod
-    def resolve(name: str) -> type[Estimator]:
-        pass
+    _map: dict[str, type] = {}          # populated at Tier 9
+
     @staticmethod
     def names() -> tuple[str, ...]:
-        pass
+        return tuple(EstimatorRegistry._map.keys())
