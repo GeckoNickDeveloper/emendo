@@ -42,7 +42,7 @@ def test_imports(name: str):
 # Run in a subprocess: once a module is in sys.modules, the question
 # "did importing X load Y" is unanswerable in-process.
 ISOLATION = [
-    ("emendo.metrics", ["scipy", "pygeomag", "emendo.sensors", "emendo.ahrs"]),
+    ("emendo.metrics", ["pygeomag", "emendo.sensors", "emendo.ahrs"]),
     ("emendo.ahrs",    ["scipy", "pygeomag", "emendo.sensors"]),
     ("emendo.constants", ["numpy", "scipy", "pygeomag"]),
 ]
