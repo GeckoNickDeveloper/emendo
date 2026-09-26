@@ -30,7 +30,7 @@ assert PACKAGE_ROOT.is_dir(), f"package not found at {PACKAGE_ROOT}"
 
 EVERYTHING = {
     "constants", "errors", "utils", "metrics", "sensors", "ahrs",
-    "scenarios", "profiles", "capabilities", "cli",
+    "scenarios", "profiles", "capabilities", "cli", "studio"
 }
 
 ALLOWED: dict[str, set[str]] = {
@@ -45,17 +45,30 @@ ALLOWED: dict[str, set[str]] = {
     "capabilities": {"constants", "errors", "sensors", "ahrs",
                      "scenarios", "profiles"},
     "cli":          EVERYTHING,
+    "studio":       {"constants", "errors", "sensors",
+                     "scenarios", "profiles", "capabilities"},
 }
 
 # §2.1 — three rules that do not fit the table.
 NOBODY_IMPORTS = {"cli"}                    # it is a frontend, not a layer
-INTERNAL_MUST_NOT_IMPORT = {"capabilities"}  # reflection surface, frontends only
+INTERNAL_MUST_NOT_IMPORT = {"capabilities"} # reflection surface, frontends only
+
+FRONTENDS = {"cli", "studio"}               # may read the reflection surface
+STUDIO_IMPORTERS = {"cli"}                  # `emendo studio` launches it; nothing else
+
 
 # §2.1 — two further rules inside sensors/, keyed by the sensors subpackage.
 SENSORS_FORBIDDEN: dict[str, set[str]] = {
     "generators":  {"devices", "constraints"},   # §6.1 for constraints
     "devices":     {"generators"},
 }
+
+# studio §2.1 — the studio server's forbidden boundary. It stops at GroundTruth:
+# no device, no noise process, and not the IMU that aggregates the devices ever
+# crosses the wire (studio §7.5). `_imu` is a module, not a subpackage, but it
+# sits in the same position (sensors/_imu.py) and _sensors_sub reads it alike.
+# _imu_config is NOT here: profile parsing needs IMUConfig.
+STUDIO_FORBIDDEN_SENSORS = {"devices", "noises", "_imu"}
 
 
 # ─── Model ─────────────────────────────────────────────────────────────────────
@@ -224,9 +237,90 @@ def test_nothing_imports_cli():
 def test_nothing_internal_imports_capabilities():
     bad = [e for e in EDGES
            if _top(e.dst) in INTERNAL_MUST_NOT_IMPORT
-           and _top(e.src) not in INTERNAL_MUST_NOT_IMPORT | {"cli"}]
+           and _top(e.src) not in INTERNAL_MUST_NOT_IMPORT | FRONTENDS]
     assert not bad, "§2.1 — capabilities is a frontend surface:\n  " + \
         "\n  ".join(map(repr, bad))
+
+
+def test_only_cli_imports_studio():
+    """
+    §2.1 — studio is a frontend, like cli: it reaches into the library and
+    nothing reaches back. The one exception is cli/_studio.py, the launcher
+    (studio §3.4).
+    """
+    bad = [e for e in EDGES
+           if _top(e.dst) == "studio"
+           and _top(e.src) not in STUDIO_IMPORTERS | {"studio"}]
+    assert not bad, "§2.1 — only cli imports studio:\n  " + \
+        "\n  ".join(map(repr, bad))
+
+
+def test_studio_stops_at_ground_truth():
+    """
+    studio §2.1 — the studio server's boundary is the device stage
+    (sensors.devices, sensors.noises, sensors._imu), NOT GroundTruth. Generator
+    and GroundTruth surfaces cross the wire; nothing that measures or corrupts a
+    channel does (studio §7.5).
+
+    Catches imports that POINT AT a forbidden module. Names reached through the
+    sensors package are the next test's job.
+    """
+    bad = [f"{e}  (studio may not import sensors/{_sensors_sub(e.dst)})"
+           for e in EDGES
+           if _top(e.src) == "studio"
+           and _sensors_sub(e.dst) in STUDIO_FORBIDDEN_SENSORS]
+    assert not bad, "studio §2.1 violated:\n  " + "\n  ".join(bad)
+
+
+def _sensors_reexports() -> dict[str, str]:
+    """
+    Name -> the sensors submodule it comes from, read off sensors/__init__.py.
+
+    `from . import devices` maps "devices" -> "devices"; `from ._imu import IMU`
+    maps "IMU" -> "_imu". Reflected rather than listed, so a name sensors starts
+    re-exporting later is classified with no edit here.
+    """
+    init = PACKAGE_ROOT / "sensors" / "__init__.py"
+    out: dict[str, str] = {}
+    for node in ast.walk(ast.parse(init.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.ImportFrom) and node.level == 1:
+            for alias in node.names:
+                origin = alias.name if node.module is None \
+                    else node.module.split(".")[0]
+                out[alias.asname or alias.name] = origin
+    return out
+
+
+def test_studio_never_names_the_device_stage_through_sensors():
+    """
+    studio §2.1 — the same boundary, spelled the other way. `from ..sensors
+    import noises` and `from ..sensors import IMU` point at the sensors PACKAGE,
+    which studio may import, so the edge test above cannot see them; the NAMES
+    carry the violation. A star import from sensors is refused outright, since
+    it brings IMU with it.
+
+    Blind spot, accepted: `from .. import sensors` followed by `sensors.IMU` is
+    attribute access, not an import, and no static import check can see it.
+    """
+    reexports = _sensors_reexports()
+    bad = []
+    for path in sorted((PACKAGE_ROOT / "studio").rglob("*.py")):
+        src = _module_name(path)
+        package = _package_of(src, path.name == "__init__.py")
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            dst = (_resolve(package, node.level, node.module)[0] if node.level
+                   else node.module or "")
+            if dst != "emendo.sensors":
+                continue
+            for alias in node.names:
+                origin = "*" if alias.name == "*" else reexports.get(alias.name)
+                if origin == "*" or origin in STUDIO_FORBIDDEN_SENSORS:
+                    bad.append(f"{src}:{node.lineno} -> emendo.sensors."
+                               f"{alias.name}  (from sensors/{origin})")
+    assert not bad, "studio §2.1 violated:\n  " + "\n  ".join(bad)
 
 
 def test_utils_stays_a_leaf():
@@ -293,7 +387,7 @@ def test_top_level_init_is_not_eager():
     pygeomag, which §2.3, §11.5 and §12.1 all promise they do not.
     """
     heavy = {"sensors", "scenarios", "profiles", "capabilities", "cli",
-             "ahrs", "metrics", "utils"}
+             "ahrs", "metrics", "utils", "studio"}
     eager = [e for e in EDGES
              if e.src == "emendo" and _top(e.dst) in heavy]
     assert not eager, (

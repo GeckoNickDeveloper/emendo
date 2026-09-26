@@ -30,6 +30,7 @@ SUBPACKAGES = [
     "emendo.profiles",
     "emendo.capabilities",
     "emendo.cli",
+    "emendo.studio",
 ]
 
 
@@ -45,6 +46,9 @@ ISOLATION = [
     ("emendo.metrics", ["pygeomag", "emendo.sensors", "emendo.ahrs"]),
     ("emendo.ahrs",    ["scipy", "pygeomag", "emendo.sensors"]),
     ("emendo.constants", ["numpy", "scipy", "pygeomag"]),
+    # studio §3.4 — the server is an optional extra; importing the package must
+    # not need it, or every emendo command would.
+    ("emendo.studio",  ["flask", "werkzeug"]),
 ]
 
 

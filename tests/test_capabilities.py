@@ -295,7 +295,8 @@ def test_nothing_internal_imports_capabilities():
     offenders = []
 
     for path in root.rglob("*.py"):
-        if path.name == "capabilities.py" or "cli" in path.parts:
+        # The frontends: cli/ and the studio server (studio §3.4, §4.3).
+        if path.name == "capabilities.py" or {"cli", "studio"} & set(path.parts):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):

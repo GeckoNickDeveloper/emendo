@@ -7,6 +7,10 @@ FOUR COMMANDS, THREE OF THEM COMPOSITIONS (§10.2):
     generate   steps 1-8    truth + the device stage
     evaluate   step 9       a run + estimators -> a report
     run        1-9          generate + evaluate, in process, no intermediate file
+    
+AND A FIFTH THAT IS NOT A COMPOSITION (studio §3.4):
+
+    studio     —            launch the authoring server on 127.0.0.1
 
 Implemented as compositions rather than four parallel code paths. If `generate`
 computed ground truth differently from `truth`, the two would diverge silently
@@ -31,7 +35,7 @@ from pathlib import Path
 from ..errors import EmendoError
 from ..profiles import ProfileSerializer
 from ..scenarios import ScenarioSerializer
-from . import _evaluate, _generate, _report, _truth
+from . import _evaluate, _generate, _report, _studio, _truth
 
 # Implementation
 def load_scenario(path: Path):
@@ -102,6 +106,22 @@ def build_parser() -> argparse.ArgumentParser:
     whole.add_argument("--out", type = Path, required = True)
     whole.add_argument("--keep-run", action = "store_true",
                        help = "also write the .zip, not just the report")
+
+    # ── studio ────────────────────────────────────────────────────────────────
+    #
+    # A launcher, not a composition (studio §3.4). Loopback only: there is no
+    # --host, because the bind is the security model.
+    studio = commands.add_parser(
+        "studio", help = "the authoring frontend, served on 127.0.0.1",
+    )
+    studio.add_argument("--port", type = _studio.port_number,
+                        default = _studio.DEFAULT_PORT,
+                        help = "default: %(default)s")
+    studio.add_argument("--no-launch", action = "store_true",
+                        help = "do not open a browser")
+    studio.add_argument("--dev", action = "store_true",
+                        help = "CORS for loopback origins, for ng serve; "
+                               "implies --no-launch")
 
     return parser
 
@@ -178,6 +198,13 @@ def _dispatch(arguments) -> int:
             written.unlink()
 
         return _status(report)
+
+    if arguments.command == "studio":
+        return _studio.command(
+            port = arguments.port,
+            launch = not arguments.no_launch,
+            dev = arguments.dev,
+        )
 
     return 2
 
