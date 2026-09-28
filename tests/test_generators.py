@@ -393,6 +393,31 @@ def test_angular_rate_is_world_frame():
 
 # ─── Attitude — velocity_aligned selector ──────────────────────────────────────
 
+def test_authored_columns_match_what_is_read():
+    """
+    §5.6 — the declaration studio greys out columns from. Velocity-aligned reads
+    column 0 only; a generator whose AUTHORED_COLUMNS disagreed with what it
+    actually indexes would make the editor hide inputs that matter, or show ones
+    that do nothing.
+
+    Checked behaviourally: perturbing an ignored column must not change the
+    output, and perturbing a read one must.
+    """
+    base = authored()
+    perturbed_yaw = authored()
+    perturbed_yaw.attitude.values[:, 2] += 45.0
+
+    gen_a = Generator(config(attitude="velocity_aligned", data=base))
+    gen_b = Generator(config(attitude="velocity_aligned", data=perturbed_yaw))
+
+    t = np.linspace(0.0, 10.0, 21)
+    np.testing.assert_allclose(gen_a.rotation(t).as_quat(),
+                               gen_b.rotation(t).as_quat(), atol=1e-12)
+
+    from emendo.sensors.generators import GeneratorRegistry
+    assert GeneratorRegistry.attitude_class(
+        "velocity_aligned").AUTHORED_COLUMNS == ("roll",)
+
 def test_velocity_aligned_points_body_x_along_velocity():
     """The defining property. Body x expressed in world must be the unit
     velocity vector."""

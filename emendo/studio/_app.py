@@ -5,8 +5,22 @@ ROUTING, IN THREE PARTS:
 
     /api/capabilities   the one endpoint step 1 builds (studio §14 step 1)
     /api/<anything>     418 unknown_endpoint (studio §3.5, §4.8)
-    everything else     GET -> bare 404 until the placeholder is settled;
+    everything else     the Angular bundle in client/ (studio §3.5), GET only;
                         any other method -> bare 405
+
+THE BUNDLE (studio §3.5). The contents of the Angular build's browser/ folder,
+copied into client/ (not committed yet: studio §16.6). A path naming a file is
+that file, or a bare 404 if absent; an extensionless path is index.html, so
+Angular's pushState routes survive a refresh. With no bundle present the API
+still works and non-API paths are a bare 404 (ruling): under --dev the client
+runs under ng serve and needs none.
+
+index.html is served exactly as built, and must never be cached stale: the other
+files carry content hashes in their names, index.html does not, and a stale copy
+after an upgrade would request files that no longer exist. Flask's defaults
+already send Cache-Control: no-cache with an ETag on every file, so the browser
+revalidates and gets a 304 when nothing changed [VERIFIED: probed]; a test pins
+it for index.html, the one file where it matters.
 
 NO HTML, EVER (ruling). The server is API only, except for the Angular bundle.
 Under /api/ every error is the JSON shape (_errors); everywhere else it is bare
@@ -38,8 +52,9 @@ body goes to emendo's from_dict and nowhere else.
 
 # Imports
 import sys
+from pathlib import Path
 
-from flask import Flask, current_app, jsonify, request
+from flask import Flask, current_app, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException, MethodNotAllowed
 
 from ..capabilities import Capabilities
@@ -49,21 +64,22 @@ from ._errors import ErrorCode, error_response
 
 # Implementation
 API_PREFIX = "/api/"
+CLIENT_DIR = Path(__file__).parent / "client"
 
 
 def create_app(*, dev: bool = False) -> Flask:
     """
     The application. `dev` installs CORS for loopback origins (studio §3.5).
 
-    No static folder: Flask's default /static route would be a second, unasked
-    file server beside the one the bundle will need (placeholder discussion).
+    No static folder: Flask's default /static route would be a second file
+    server beside the bundle's, answering /static/... on its own terms.
     """
     app = Flask(__name__, static_folder = None)
 
     _route(app, "/api/capabilities", _capabilities)
     _route(app, "/api/<path:rest>", _unknown_endpoint)
-    _route(app, "/", _not_found)
-    _route(app, "/<path:rest>", _not_found)
+    _route(app, "/", _client)
+    _route(app, "/<path:rest>", _client)
 
     app.register_error_handler(HTTPException, _http_error)
     app.register_error_handler(Exception, _internal_error)
@@ -105,19 +121,26 @@ def _unknown_endpoint(rest: str = ""):
     return _teapot()
 
 
-def _not_found(rest: str = ""):
+def _client(rest: str = ""):
     """
-    Bare 404 until the placeholder discussion (ruling).
+    The bundle (see module docstring).
 
     `/api/` itself also lands here: the path converter needs a non-empty
     segment, so /api/<path:rest> does not match it. It is under the prefix, so
     it is a teapot. It is NOT given a rule of its own: a rule for /api/ makes
     werkzeug redirect /api to it (308) [VERIFIED: probed], and /api without the
     slash belongs to Angular (ruling).
+    
+    send_from_directory refuses paths that escape CLIENT_DIR and raises
+    NotFound for a missing file; _http_error makes that a bare 404.
     """
     if request.path.startswith(API_PREFIX):
         return _teapot()
-    return bare(404)
+    if "." in rest.rsplit("/", 1)[-1]:
+        return send_from_directory(CLIENT_DIR, rest)
+    if not (CLIENT_DIR / "index.html").is_file():
+        return bare(404)
+    return send_from_directory(CLIENT_DIR, "index.html")
 
 
 # ── Error handlers ────────────────────────────────────────────────────────────

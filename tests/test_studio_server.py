@@ -30,6 +30,14 @@ pytestmark = pytest.mark.integration
 LOOPBACK = "http://localhost:4200"
 
 
+@pytest.fixture(autouse = True)
+def no_bundle(tmp_path, monkeypatch):
+    """Every test starts with NO bundle, whatever sits in the real client/
+    (git-ignored, copied in by hand: studio §16.6). Tests that want one ask
+    for `bundle`."""
+    monkeypatch.setattr(_app, "CLIENT_DIR", tmp_path / "absent")
+
+
 @pytest.fixture
 def client():
     return create_app().test_client()
@@ -201,6 +209,85 @@ def test_dev_error_responses_carry_cors(dev_client, method, path, status):
 def test_dev_leaves_non_api_paths_alone(dev_client):
     response = dev_client.get("/editor", headers = {"Origin": LOOPBACK})
     assert "Access-Control-Allow-Origin" not in response.headers
+
+
+# ─── The Angular bundle (studio §3.5) ─────────────────────────────────────────
+
+INDEX = b"<!doctype html><title>emendo studio</title><app-root></app-root>"
+SCRIPT = b"console.log('main');"
+
+
+@pytest.fixture
+def bundle(tmp_path, monkeypatch):
+    """A stand-in for the browser/ folder of an Angular build, beside a file
+    that must never be reachable from it."""
+    root = tmp_path / "client"
+    (root / "media").mkdir(parents = True)
+    (root / "index.html").write_bytes(INDEX)
+    (root / "main-ABC123.js").write_bytes(SCRIPT)
+    (root / "media" / "logo.svg").write_bytes(b"<svg/>")
+    (tmp_path / "secret.txt").write_bytes(b"SECRET")
+    monkeypatch.setattr(_app, "CLIENT_DIR", root)
+    return root
+
+
+@pytest.mark.parametrize("path", ["/", "/editor", "/editor/keyframes", "/api"])
+def test_extensionless_paths_are_index_html(client, bundle, path):
+    """pushState routes survive a refresh; `/api` without the slash is one."""
+    response = client.get(path)
+    assert response.status_code == 200
+    assert response.data == INDEX                   # served exactly as built
+    assert response.mimetype == "text/html"
+    assert response.headers["Cache-Control"] == "no-cache"
+
+
+def test_index_html_by_name_is_not_cached_either(client, bundle):
+    assert client.get("/index.html").headers["Cache-Control"] == "no-cache"
+
+
+@pytest.mark.parametrize("path,body", [
+    ("/main-ABC123.js", SCRIPT), ("/media/logo.svg", b"<svg/>"),
+])
+def test_bundle_files_are_served_as_they_are(client, bundle, path, body):
+    response = client.get(path)
+    assert response.status_code == 200
+    assert response.data == body
+
+
+def test_a_script_gets_a_javascript_type(client, bundle):
+    """Module scripts are refused by browsers under any other type."""
+    assert "javascript" in client.get("/main-ABC123.js").mimetype
+
+
+@pytest.mark.parametrize("path", ["/missing.js", "/media/missing.png"])
+def test_a_missing_file_is_a_bare_404_not_index_html(client, bundle, path):
+    response = client.get(path)
+    assert response.status_code == 404
+    assert response.data == b""
+    assert response.content_type == BARE_CONTENT_TYPE
+
+
+@pytest.mark.parametrize("path", [
+    "/../secret.txt", "/%2e%2e/secret.txt", "/media/../../secret.txt",
+    "/..%2fsecret.txt", "/media/..%2f..%2fsecret.txt",
+])
+def test_nothing_outside_the_bundle_is_reachable(client, bundle, path):
+    response = client.get(path)
+    assert b"SECRET" not in response.data
+
+
+def test_the_api_is_unchanged_with_a_bundle(client, bundle):
+    assert client.get("/api/capabilities").status_code == 200
+    assert client.get("/api/nope").status_code == 418
+    assert client.get("/api/").status_code == 418
+
+
+def test_other_methods_stay_a_bare_405_with_a_bundle(client, bundle):
+    response = client.post("/editor")
+    assert response.status_code == 405
+    assert response.data == b""
+
+
 
 
 # ─── No HTML, ever (ruling) ────────────────────────────────────────────────────

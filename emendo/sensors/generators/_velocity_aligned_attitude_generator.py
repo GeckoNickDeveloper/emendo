@@ -56,6 +56,9 @@ class VelocityAlignedAttitudeGenerator(AttitudeGenerator):
     """
 
     REQUIRES_KINEMATIC = True
+    #: Roll only. Heading and pitch come from the velocity direction (§5.6), so
+    #: columns 1 and 2 of the attitude timeline are read by nothing.
+    AUTHORED_COLUMNS = ("roll",)
 
     #: Fraction of |v| along world up beyond which the reference axis switches.
     #:

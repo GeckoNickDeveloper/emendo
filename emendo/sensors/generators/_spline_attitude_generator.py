@@ -40,6 +40,7 @@ class SplineAttitudeGenerator(AttitudeGenerator):
     """
 
     REQUIRES_KINEMATIC = False
+    AUTHORED_COLUMNS = ("roll", "pitch", "yaw")
 
     def __init__(self, data: AuthoredData, config: GeneratorConfig,
                  kinematic: KinematicGenerator | None = None):

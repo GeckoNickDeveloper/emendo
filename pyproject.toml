@@ -32,5 +32,10 @@ docs = [
     "myst-parser"
 ]
 
+[tool.setuptools.package-data]
+# studio §3.5 — the Angular bundle ships inside the wheel. client/ is not a
+# package and is git-ignored (§16.6), so automatic discovery would skip it.
+"emendo.studio" = ["client/**/*"]
+
 [tool.pytest.ini_options]
 markers = ["integration: requires a third-party package (deselect with -m 'not integration')"]

@@ -50,6 +50,19 @@ class AttitudeGenerator(ABC):
     #: rather than inferred so Generator can fail loudly at construction with a
     #: clear message, instead of an AttributeError deep inside a rotation call.
     REQUIRES_KINEMATIC: bool = False
+    #: Which columns of AuthoredData.attitude this generator actually READS.
+    #: Subset of ("roll", "pitch", "yaw"), in that order.
+    #:
+    #: DECLARED, NOT INFERRED. A generator that ignores pitch and yaw looks
+    #: identical from outside to one that reads them — the unused columns simply
+    #: have no effect — so without this, studio would have to hardcode which
+    #: selector ignores what, which is the second source of truth §4.1 exists to
+    #: prevent. Reflected through Capabilities.selectors().
+    #:
+    #: Ignoring a column is not an error: an author may leave it at zero or
+    #: leave stale values there. This exists so the editor can SAY so rather
+    #: than letting them spend time on keyframes that do nothing.
+    AUTHORED_COLUMNS: tuple[str, ...] = ("roll", "pitch", "yaw")
 
     def __init__(self, data: AuthoredData, config: GeneratorConfig,
                  kinematic: KinematicGenerator | None = None):
