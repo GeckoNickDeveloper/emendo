@@ -101,17 +101,17 @@ def _route(app: Flask, rule: str, view) -> None:
 
 def _capabilities():
     """
-    studio §4.3. FLAT: describe()'s keys at the top level, plus two the server
+    studio §4.3. FLAT: describe_all()'s keys at the top level, plus two the server
     supplies (ruling).
 
     `channels` is null until Capabilities.channels() exists (studio §5 item 9).
-    setdefault, not assignment: when channels() lands inside describe(), this
+    setdefault, not assignment: when channels() lands inside describe_all(), this
     line stops doing anything and the response keeps its shape.
 
     `studio_version` is null until version stamping is settled (studio §16.6).
     It is the one field the server adds on its own account (studio §4.3).
     """
-    body = Capabilities.describe()
+    body = Capabilities.describe_all()
     body.setdefault("channels", None)
     body["studio_version"] = None
     return jsonify(body)

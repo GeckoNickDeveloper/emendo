@@ -1,149 +1,415 @@
-# emendo/capabilities.py
 """
-The reflection surface (§4.10).
+The reflection surface (§4.10) — what emendo-studio reads to build its editors.
 
-WHAT THIS IS FOR. studio generates its editor from here rather than hardcoding
-it (§4.1): every dropdown, every numeric input, every widget type, every bound,
-every cross-field rule. A frontend that hardcoded any of those would be a second
-source of truth living in a different codebase on a different release cycle —
-the §5.3 mistake at its most expensive, because the two halves ship
-independently and nobody notices until an author picks a kind the library no
-longer has.
+WHAT STUDIO NEEDS AND WHY IT CANNOT HARDCODE IT. studio is developed in a
+separate repository and vendored into the wheel as a built bundle, so a
+hardcoded vocabulary is correct on the day it is written and silently wrong the
+day a seventh noise kind lands. Nothing catches that: emendo's tests do not know
+studio exists, studio's tests run against its own copy, and the documents studio
+produces stay valid — the seventh kind is simply never offered. Reflection is
+what makes the reconciliation automatic rather than manual.
 
-THE UNIT OF THIS API IS A FIELD DESCRIPTOR, NOT A NAME. An earlier shape
-reported field NAMES in one call and ranges in a separate tree, which forced
-studio to join them by string — reintroducing exactly the coupling this file
-exists to remove. A descriptor carries everything needed to render one input:
+FIVE CALLS, THREE JOBS:
 
-    {"name": "density", "label": "Density", "description": "",
-     "type": "float", "required": true, "default": null,
-     "unit": "(rad/s)/sqrt(Hz)", "range": [1e-9, 1e-2],
-     "shape": null, "options": null, "channel_dependent": true}
+    noises()                the kind vocabulary
+    generators()            the three selector vocabularies
+    described() / describe(name)
+                            one descriptor per dataclass, mirroring the type
+                            graph that scenario.json and profile.json encode
+    conventions()           how to read the arrays studio plots
+    schema_versions()       what studio can parse
 
-`name` is the index key and is stable — it is the dataclass field name and the
-JSON key. `label` is a mechanical title-case fallback. `description` is ALWAYS
-EMPTY: prose belongs in studio's locale file, keyed by name, so the library
-commits to no language and no UI copy drifts against a docstring.
+ONE DESCRIPTOR PER CLASS, NOT ONE TREE PER DOCUMENT. `describe("Scenario")`
+reports that `config` holds a GeneratorConfig and stops there — a REF, not an
+expansion. studio fetches each class separately and assembles the graph itself.
+That is one round trip per class at startup, against sending NoiseConfig three
+times inside three sensor configs and leaving studio three copies to keep
+consistent.
 
-TWO SOURCES, ONE AUTHORITY. Which fields exist is DOMAIN truth and is reflected
-from the dataclasses — that cannot drift. How to RENDER one (its widget type,
-unit, shape and bound) is PRESENTATION and lives in _RENDERING below, because a
-unit string in _magnetometer_config.py would put a frontend's concern in a
-domain class. The drift between them is real and is caught mechanically:
-tests/test_capabilities.py asserts every reflected field has an entry.
+STUDIO OWNS STRUCTURE; THIS OWNS VOCABULARY AND BOUNDS. There is no document
+tree here, no widget layout and no form ordering. studio knows what a scenario
+editor looks like. What it cannot know is which kinds exist, what a field is
+bounded by, and which columns a selector reads.
 
-A ONE-WAY MIRROR (§2.1). NOTHING INTERNAL IMPORTS THIS. It reads sensors/,
-ahrs/, scenarios/ and profiles/, and only a frontend or the CLI reads it back.
+TWO SOURCES, ONE AUTHORITY. Which fields exist is DOMAIN truth, reflected from
+the dataclasses, and cannot drift. How to render one — widget type, unit, bound,
+prose — is PRESENTATION and lives in _FIELDS below, because a unit string in
+_magnetometer_config.py would put a frontend's concern in a domain class. The
+gap between them is caught mechanically: _describe raises for a field with no
+entry, so an unrenderable field stops the build rather than vanishing from a
+form.
 
-IMPORTS ARE DEFERRED into the methods. §1.3 promises the two halves are
-independently usable, and a module-level `from .sensors import ...` would pull
-the generation half into any process that touched capabilities — including one
-that only wanted estimators().
+A ONE-WAY MIRROR (§2.1). Nothing internal imports this. `cli/` and `studio/` are
+exempt — both are frontends whose job is serving the surface outward, and a
+frontend sits outside the dependency graph this file describes.
+
+IMPORTS ARE DEFERRED into the methods, so §1.3's two halves stay independently
+loadable.
+
+NOT HERE, DELIBERATELY: the estimator list. §3.4 puts the estimator in neither
+file — it is chosen at evaluate time — so studio, which authors those two files,
+has no use for it. Dropping it also means this module never loads ahrs/.
 """
 
 # Imports
+import typing
 from dataclasses import MISSING, fields
 
 # Implementation
-#: The closed widget vocabulary. Studio's switch over `type` is exhaustive
-#: against this list, so a field whose type is not one of these cannot be
-#: rendered — which is why _RENDERING declares it explicitly rather than letting
-#: an annotation leak through. `np.ndarray | None` says nothing about whether a
-#: (3,) slider triple or a 3x3 grid is wanted.
-TYPES = ("float", "int", "bool", "string", "vector", "matrix", "enum")
-
-#: Relations a per-field range cannot express, for a group of descriptors.
-#: Studio validates these on edit; without them it either duplicates the rule or
-#: waits for the library to reject on export, which is a poor way to learn that
-#: f_low must sit below f_ref.
-#:
-#: `external` marks a relation whose other side is NOT in this group —
-#: f_ref against the oversampled Nyquist needs the sampling block, so studio
-#: must reach for it. Flagged rather than omitted, because silence would read as
-#: "no further rules".
-CONSTRAINT_KINDS = ("less_than", "at_most", "at_least")
-
-
-def _descriptor(name, *, type, required=True, default=None, unit=None,
-                range=None, shape=None, options=None,
-                channel_dependent=False) -> dict:
-    """
-    One renderable input.
-
-    `label` is derived, never authored: "f_ref" -> "F Ref", "hard_iron" ->
-    "Hard Iron". Crude, and deliberately so — a hand-written label here would be
-    English text in a library that should not have any. studio overrides it from
-    a locale file keyed on `name`.
-    """
-    return {
-        "name": name,
-        "label": name.replace("_", " ").title(),
-        "description": "",
-        "type": type,
-        "required": required,
-        "default": default,
-        "unit": unit,
-        "range": list(range) if range is not None else None,
-        "shape": list(shape) if shape is not None else None,
-        "options": list(options) if options is not None else None,
-        "channel_dependent": channel_dependent,
-    }
+#: The closed widget vocabulary. studio's switch over `type` is exhaustive
+#: against this, so a field whose type is not one of these cannot be rendered —
+#: which is why _FIELDS declares it rather than letting an annotation leak
+#: through. `np.ndarray | None` says nothing about whether a 3-slider triple or
+#: a 3x3 grid is wanted.
+TYPES = ("float", "int", "bool", "string", "enum", "vector", "matrix",
+         "timeline", "ref")
 
 
 class Capabilities:
-    """All static. A namespace over registries, holding no state."""
+    """All static. A namespace over registries and dataclasses, holding no state."""
 
-    # ── Rendering table ───────────────────────────────────────────────────────
+    # ── Which classes are described ───────────────────────────────────────────
     #
-    # PRESENTATION ONLY. The field LIST always comes from dataclasses.fields;
-    # this supplies the four things reflection cannot: widget type, unit,
-    # array shape, and which range constant bounds it.
+    # The ref registry. A field whose annotation names one of these is reported
+    # as {"type": "ref", "target": <name>} rather than being classified as a
+    # scalar — which is what lets studio walk the graph instead of receiving one
+    # enormous nested tree.
     #
-    # An entry is (type, unit_key, range_key, shape). unit_key and range_key are
-    # resolved lazily against constants, so this table names no values — only
-    # where to find them. `"@channel"` marks a lookup that needs a channel.
-
-    _RENDERING = {
-        # Noise config fields
-        "density":                 ("float", "@density", "@density", None),
-        "f_ref":                   ("float", "Hz", "F_REF", None),
-        "f_low":                   ("float", "Hz", "F_LOW", None),
-        "f_high":                  ("float", "Hz", "F_HIGH", None),
-
-        # Sensor config fields
-        "noise":                   ("enum", None, None, None),
-        "saturation":              ("float", "@channel", "@saturation", None),
-        "decimation":              ("int", None, "RATE_DIVISOR", None),
-        "quantisation_bits":       ("int", "bits", None, None),
-        "quantisation_full_scale": ("float", "@channel", "@saturation", None),
-        "bias":                    ("vector", "@channel", "@bias", (3,)),
-        "hard_iron":               ("vector", "uT", "HARD_IRON", (3,)),
-        "soft_iron":               ("matrix", None, "SOFT_IRON_ELEMENT", (3, 3)),
-
-        # Sampling
-        "frequency":               ("float", "Hz", "FREQUENCY", None),
-        "oversampling":            ("int", None, "OVERSAMPLING", None),
-        "aliasing":                ("bool", None, None, None),
-        "filter_order":            ("int", None, "FILTER_ORDER", None),
-    }
-
-    # ── Generation ────────────────────────────────────────────────────────────
+    # The three sensor configs are listed SEPARATELY despite accelerometer and
+    # gyroscope differing only in channel. Repetitive, and deliberately so: the
+    # day one of them gains a field the other lacks, nothing has to be
+    # restructured.
 
     @staticmethod
-    def selectors() -> dict:
+    def _registry() -> dict:
+        from .sensors import (
+            AccelerometerConfig, GyroscopeConfig, IMUConfig,
+            MagnetometerConfig, SamplingConfig,
+        )
+        from .sensors.constraints import Limits, Zone
+        from .sensors.generators import (
+            AuthoredData, EndpointConditions, GeneratorConfig, Timeline,
+        )
+        from .sensors.noises import (
+            BlueNoiseConfig, BrownNoiseConfig, NoiseConfig, PinkNoiseConfig,
+            SilentNoiseConfig, VioletNoiseConfig, WhiteNoiseConfig,
+        )
+        from .profiles import Profile
+        from .scenarios import Scenario
+
+        return {
+            # Scenario side
+            "Scenario": Scenario,
+            "GeneratorConfig": GeneratorConfig,
+            "AuthoredData": AuthoredData,
+            "Timeline": Timeline,
+            "EndpointConditions": EndpointConditions,
+            "Limits": Limits,
+            "Zone": Zone,
+
+            # Profile side
+            "Profile": Profile,
+            "IMUConfig": IMUConfig,
+            "SamplingConfig": SamplingConfig,
+            "AccelerometerConfig": AccelerometerConfig,
+            "GyroscopeConfig": GyroscopeConfig,
+            "MagnetometerConfig": MagnetometerConfig,
+
+            # Noise — the base plus every kind, so a selector can fetch the
+            # fields of whichever the author picks.
+            "NoiseConfig": NoiseConfig,
+            "SilentNoiseConfig": SilentNoiseConfig,
+            "WhiteNoiseConfig": WhiteNoiseConfig,
+            "PinkNoiseConfig": PinkNoiseConfig,
+            "BrownNoiseConfig": BrownNoiseConfig,
+            "BlueNoiseConfig": BlueNoiseConfig,
+            "VioletNoiseConfig": VioletNoiseConfig,
+        }
+
+    # ── Presentation table ────────────────────────────────────────────────────
+    #
+    # PRESENTATION ONLY. The field LIST always comes from dataclasses.fields;
+    # this supplies the four things reflection cannot — widget type, unit, bound
+    # and array shape — plus the prose.
+    #
+    # `unit` and `range` may be sentinels resolved against a channel: "@channel"
+    # takes the sensor's own unit, "@density"/"@saturation"/"@bias" index the
+    # channel-keyed range tables. A saturation of 16 is reasonable in g and
+    # absurd in rad/s, which is why those bounds are per channel and cannot be
+    # flattened.
+
+    _FIELDS = {
+        # ── Provenance, shared by Scenario and Profile (§3.5) ─────────────────
+        "schema_version": dict(
+            type="int",
+            description="File format version. The library reads only the "
+                        "current layout and refuses anything else, newer or "
+                        "older."),
+        "name": dict(
+            type="string",
+            description="Short identifier, used in reports and output "
+                        "metadata."),
+        "description": dict(
+            type="string",
+            description="Free text. Not interpreted by the library."),
+        "version": dict(
+            type="string",
+            description="Author's own version string. Independent of the "
+                        "schema version."),
+        "derived_from": dict(
+            type="string",
+            description="Name of the scenario this was adapted from, if any. "
+                        "Provenance only."),
+
+        # ── Scenario ──────────────────────────────────────────────────────────
+        "config": dict(
+            type="ref",
+            description="How the authored data becomes a trajectory."),
+        "limits": dict(
+            type="ref",
+            description="What would make this trajectory unacceptable. "
+                        "Checked, never enforced during generation."),
+        "authored": dict(
+            type="ref",
+            description="What the author wrote: keyframes, anchor and date."),
+        "endpoints": dict(
+            type="ref",
+            description="Spline boundary conditions at the two ends."),
+        "zone": dict(
+            type="ref",
+            description="Permitted volume, as an axis-aligned box."),
+
+        "kinematic": dict(
+            type="enum", options="kinematic",
+            description="Which interpolant turns position keyframes into a "
+                        "trajectory. Determines the permitted spline orders "
+                        "and endpoint conditions."),
+        "attitude": dict(
+            type="enum", options="attitude",
+            description="Which generator produces orientation. Determines "
+                        "which attitude columns are read: velocity_aligned "
+                        "derives heading and pitch from the trajectory and "
+                        "uses roll only."),
+        "magnetic": dict(
+            type="enum", options="magnetic",
+            description="Which model produces the magnetic field."),
+        "spline_order": dict(
+            type="int",
+            description="Degree of the position spline. Permitted values "
+                        "depend on the chosen kinematic generator, and a "
+                        "degree-k spline needs at least k+1 keyframes."),
+
+        "anchor": dict(
+            type="vector", shape=(3,), unit="deg, deg, m",
+            description="Latitude, longitude and altitude. Fixes gravity and "
+                        "the magnetic field for the whole scenario — both are "
+                        "evaluated once, here, not along the trajectory."),
+        "date": dict(
+            type="float", unit="decimal year", range="@epoch",
+            description="When the scenario takes place. Bounded by the "
+                        "installed World Magnetic Model's epoch, not by a "
+                        "range emendo chooses."),
+        "position": dict(
+            type="ref",
+            description="Position keyframes, ENU metres."),
+
+        "t": dict(
+            type="timeline", unit="s",
+            description="Keyframe times, strictly increasing and starting at "
+                        "zero. Position and attitude may differ in density but "
+                        "must end at the same time."),
+        "values": dict(
+            type="timeline",
+            description="Keyframe values, one row per time."),
+        "value_shape": dict(
+            type="vector", shape=(1,),
+            description="Expected trailing shape of each value. Supplied by "
+                        "the serializer, not authored."),
+
+        "start": dict(
+            type="enum", options="endpoint_conditions",
+            description="Boundary condition at t=0. 'clamped' starts the body "
+                        "at rest."),
+        "end": dict(
+            type="enum", options="endpoint_conditions",
+            description="Boundary condition at the final keyframe."),
+
+        # ── Limits ────────────────────────────────────────────────────────────
+        "max_velocity": dict(
+            type="float", unit="m/s", range="VELOCITY",
+            description="Speed above which the trajectory is flagged. Omit to "
+                        "leave speed unconstrained."),
+        "max_acceleration": dict(
+            type="float", unit="m/s^2", range="ACCELERATION",
+            description="Kinematic acceleration magnitude. A value below one g "
+                        "is reported as degenerate, since a body in free fall "
+                        "already exceeds it."),
+        "max_lateral_acceleration": dict(
+            type="float", unit="m/s^2", range="LATERAL",
+            description="Acceleration perpendicular to velocity. Reported as "
+                        "zero while the body is effectively at rest, where the "
+                        "quantity is undefined."),
+        "max_jerk": dict(
+            type="float", unit="m/s^3", range="JERK",
+            description="Rate of change of acceleration. Piecewise constant "
+                        "under a cubic spline, continuous under a quintic."),
+        "max_angular_rate": dict(
+            type="float", unit="rad/s", range="ANGULAR_RATE",
+            description="DECLARED BUT NOT CHECKED in this version. Angular "
+                        "rate comes from the attitude generator, which exposes "
+                        "no polynomial form, so it cannot be evaluated exactly "
+                        "the way the other limits are."),
+        "enforce": dict(
+            type="enum", options="enforce",
+            description="What a violation means. 'warn' records it and "
+                        "proceeds; 'reject' marks the run unusable. Neither "
+                        "stops generation."),
+
+        "x": dict(
+            type="vector", shape=(2,), unit="m", range="COORDINATE",
+            description="East bounds, as (minimum, maximum) relative to the "
+                        "anchor."),
+        "y": dict(
+            type="vector", shape=(2,), unit="m", range="COORDINATE",
+            description="North bounds."),
+        "z": dict(
+            type="vector", shape=(2,), unit="m", range="COORDINATE",
+            description="Up bounds."),
+
+        # ── Profile ───────────────────────────────────────────────────────────
+        "sampling": dict(
+            type="ref",
+            description="Output rate and the fidelity of the device pipeline."),
+        "accelerometer": dict(
+            type="ref",
+            description="Specific force sensor. Reads +1 g at rest, not zero."),
+        "gyroscope": dict(
+            type="ref",
+            description="Angular rate sensor. Its bias dominates attitude "
+                        "drift, because it integrates directly into heading."),
+        "magnetometer": dict(
+            type="ref",
+            description="Magnetic field sensor."),
+
+        "frequency": dict(
+            type="float", unit="Hz", range="FREQUENCY",
+            description="Output sample rate."),
+        "oversampling": dict(
+            type="int", range="OVERSAMPLING",
+            description="Internal rate multiplier. The pipeline runs at "
+                        "frequency x oversampling and decimates at the end, so "
+                        "raising this genuinely reduces quantisation noise, as "
+                        "it does in hardware."),
+        "aliasing": dict(
+            type="bool",
+            description="True SKIPS the anti-alias filter, letting aliasing "
+                        "happen. Note the polarity: this is something to opt "
+                        "into, normally to study an instrument with a poor "
+                        "decimation filter."),
+        "filter_order": dict(
+            type="int", range="FILTER_ORDER",
+            description="Butterworth order for the anti-alias filter. A "
+                        "second-order filter leaves roughly a quarter of the "
+                        "out-of-band noise power folding back; order 4 leaves "
+                        "about a tenth."),
+
+        "noise": dict(
+            type="ref",
+            description="The channel's noise process. Never absent — a "
+                        "noiseless channel declares the 'silent' kind, which "
+                        "is a different claim from leaving it unspecified."),
+        "saturation": dict(
+            type="float", unit="@channel", range="@saturation",
+            description="Symmetric clipping limit. Samples beyond it are "
+                        "clipped and counted per axis."),
+        "decimation": dict(
+            type="int", range="RATE_DIVISOR",
+            description="This sensor's own rate divider, on top of "
+                        "oversampling. Sensors may differ, so the three "
+                        "channels can land on three different grids."),
+        "quantisation_bits": dict(
+            type="int", unit="bits",
+            description="Converter resolution. Omit for an unquantised "
+                        "channel; a value here requires a range to quantise "
+                        "over, which defaults to the saturation limit."),
+        "quantisation_full_scale": dict(
+            type="float", unit="@channel", range="@saturation",
+            description="Converter range, if it differs from the saturation "
+                        "limit — as when an analog front end clips before the "
+                        "converter does. May exceed saturation, never fall "
+                        "below it."),
+        "bias": dict(
+            type="vector", shape=(3,), unit="@channel", range="@bias",
+            description="Constant per-axis offset."),
+        "hard_iron": dict(
+            type="vector", shape=(3,), unit="uT", range="HARD_IRON",
+            description="Additive offset from a permanently magnetised object "
+                        "mounted with the sensor."),
+        "soft_iron": dict(
+            type="matrix", shape=(3, 3), range="SOFT_IRON_ELEMENT",
+            description="Multiplicative distortion from ferrous material "
+                        "redirecting the ambient field. Applied before hard "
+                        "iron, matching the physics."),
+
+        # ── Noise kinds ───────────────────────────────────────────────────────
+        "density": dict(
+            type="float", unit="@density", range="@density",
+            description="Amplitude spectral density at the reference "
+                        "frequency, per root hertz. Not a per-realization "
+                        "standard deviation: a density is independent of "
+                        "sample rate and record length, which is what makes a "
+                        "profile portable."),
+        "f_ref": dict(
+            type="float", unit="Hz", range="F_REF",
+            description="Frequency at which the density is quoted. Must sit "
+                        "below the oversampled Nyquist."),
+        "f_low": dict(
+            type="float", unit="Hz", range="F_LOW",
+            description="Plateau corner. Below it the density stops rising and "
+                        "holds flat, which is what stops a falling spectrum "
+                        "diverging at DC. Must sit below the reference "
+                        "frequency."),
+        "f_high": dict(
+            type="float", unit="Hz", range="F_HIGH",
+            description="Rolloff corner. Above it a rising density stops "
+                        "rising. Must sit above the reference frequency."),
+    }
+
+    # ── Vocabularies ──────────────────────────────────────────────────────────
+
+    @staticmethod
+    def noises() -> list:
         """
-        The three generator roles, each with its registered selectors.
+        Every registered noise kind, for the kind selector.
 
-        Kinematic entries carry their supported SPLINE ORDERS and ENDPOINT
-        CONDITIONS, because both are per-class (§5.3) and studio's dropdowns
-        must change when the selector changes — a global order list would offer
-        5 for a generator that only does cubic, and a global endpoint list would
-        offer "natural", which no v1 generator supports.
+        Insertion order, not sorted: silent, then white, then increasingly
+        coloured. That is the order an author choosing a process would expect;
+        alphabetical would lead with 'blue'.
 
-        Attitude entries carry `authored_columns`: which of (roll, pitch, yaw)
-        the selector actually reads. Under velocity_aligned only roll is used —
-        heading and pitch come from the trajectory — and without this studio
-        would have to hardcode that rule, which is §4.1's whole objection.
+        The FIELDS of a chosen kind come from describe("<Kind>NoiseConfig") —
+        a list and a config are different questions, and a selector needs only
+        the former.
+        """
+        from .sensors.noises import NoiseRegistry
+        return list(NoiseRegistry.kinds())
+
+    @staticmethod
+    def generators() -> dict:
+        """
+        The three selector vocabularies, each with what the selection implies.
+
+        Per-selector rather than flat, because four things in a scenario depend
+        on which generator is chosen (§5.3) and studio must repopulate them when
+        the selection changes:
+
+          - permitted spline orders
+          - permitted endpoint conditions
+          - the minimum keyframe count, which follows from both
+          - which attitude columns are actually read
+
+        A global list would offer order 5 for a generator that only does cubic,
+        and would leave studio guessing that velocity_aligned ignores pitch and
+        yaw.
         """
         from .sensors.generators import GeneratorRegistry
 
@@ -151,331 +417,213 @@ class Capabilities:
             "kinematic": {
                 name: {
                     "spline_orders": list(
-                        GeneratorRegistry.supported_orders(name),
-                    ),
+                        GeneratorRegistry.supported_orders(name)),
                     "endpoint_conditions": list(
-                        GeneratorRegistry.supported_endpoints(name),
-                    ),
+                        GeneratorRegistry.supported_endpoints(name)),
+                    "minimum_keyframes": {
+                        order: GeneratorRegistry.kinematic_class(
+                            name).minimum_keyframes(order)
+                        for order in GeneratorRegistry.supported_orders(name)
+                    },
                 }
                 for name in GeneratorRegistry.kinematic_selectors()
             },
             "attitude": {
                 name: {
                     "authored_columns": list(
-                        GeneratorRegistry.attitude_class(name).AUTHORED_COLUMNS,
-                    ),
-                    "requires_kinematic":
-                        GeneratorRegistry.attitude_class(name).REQUIRES_KINEMATIC,
+                        GeneratorRegistry.attitude_class(
+                            name).AUTHORED_COLUMNS),
+                    "requires_kinematic": GeneratorRegistry.attitude_class(
+                        name).REQUIRES_KINEMATIC,
                 }
                 for name in GeneratorRegistry.attitude_selectors()
             },
             "magnetic": list(GeneratorRegistry.magnetic_selectors()),
         }
 
-    # ── Instrumentation ───────────────────────────────────────────────────────
+    # ── Type descriptors ──────────────────────────────────────────────────────
 
     @staticmethod
-    def noise_kinds(channel: str | None = None) -> dict:
-        """
-        Kind -> the descriptors a profile must supply for it.
-
-        CHANNEL IS OPTIONAL, and this is the one place the API asks the caller to
-        choose. Density's unit and bound depend on the channel — a density of
-        1e-3 is unremarkable for an accelerometer and absurd for a gyroscope —
-        so:
-
-            noise_kinds()                    ranges null, channel_dependent true
-            noise_kinds("gyroscope")         ranges and units filled
-
-        The unresolved form is for a kind picker that has not yet been placed on
-        a sensor; the resolved form is for rendering the inputs underneath one.
-        Returning only the unresolved form would push the join back onto studio,
-        which is the coupling this file exists to remove.
-
-        "silent" correctly reports no fields: the absence of a process is its own
-        kind, not a zero-density one (§8.4.1), and a form for it has no inputs.
-        """
-        from .sensors.noises import NoiseRegistry
-
-        out = {}
-        for kind in NoiseRegistry.kinds():
-            config_class = NoiseRegistry.config_class(kind)
-            out[kind] = {
-                "fields": Capabilities._describe(config_class, channel),
-                "constraints": Capabilities._noise_constraints(kind),
-            }
-        return out
+    def described() -> list:
+        """Every class describe() accepts. studio fetches each once at startup."""
+        return sorted(Capabilities._registry())
 
     @staticmethod
-    def _noise_constraints(kind: str) -> list:
+    def describe(name: str, channel: str | None = None) -> dict:
         """
-        Ordering rules a per-field range cannot express (§8.4.1).
+        One class, as a list of field descriptors.
 
-        Derived from which fields the kind HAS rather than from a per-kind list,
-        so a new kind with an f_low gains the rule without an edit here.
+        REFS ARE NOT EXPANDED. A field holding another described class reports
+        {"type": "ref", "target": "..."} and stops. studio fetches that class
+        separately and assembles the graph — which is why NoiseConfig is sent
+        once rather than three times inside three sensor configs.
 
-        The Nyquist relation is marked `external`: its other side lives in the
-        sampling block, not in this group, so studio must reach for it. It is
-        also the project's only validation that crosses a config boundary, and
-        is enforced at Device construction rather than in NoiseConfig.
+        CHANNEL resolves the bounds that depend on it. A sensor config knows its
+        own channel, so describe("AccelerometerConfig") needs no argument. A
+        NOISE config does not — a density of 1e-3 is unremarkable for an
+        accelerometer and absurd for a gyroscope — so:
+
+            describe("WhiteNoiseConfig")              range null, flag set
+            describe("WhiteNoiseConfig", "gyroscope") range filled
+
+        The unresolved form is for a kind picker not yet placed on a sensor.
+        Reporting an arbitrary range instead would be a lie studio could not
+        detect.
         """
-        from .sensors.noises import NoiseRegistry
+        registry = Capabilities._registry()
+        try:
+            target = registry[name]
+        except KeyError:
+            raise KeyError(
+                f"unknown type {name!r}. Described: {Capabilities.described()}"
+            ) from None
 
-        present = set(NoiseRegistry.required_fields(kind))
+        channel = channel or getattr(target, "CHANNEL", None) or None
+        return {
+            "name": name,
+            "fields": Capabilities._describe(target, channel, registry),
+        }
+
+    @staticmethod
+    def _describe(target, channel: str | None, registry: dict) -> list:
+        """
+        Reflect one dataclass.
+
+        THE FIELD LIST IS AUTHORITATIVE and comes from dataclasses.fields;
+        _FIELDS supplies only presentation. A field with no entry RAISES rather
+        than being skipped — a silently unrenderable field is a form studio
+        draws wrong without noticing.
+
+        ClassVars are excluded automatically, which is why CHANNEL cannot leak
+        into a form: a subclass IS its channel, and offering it as an input
+        would let an author declare an accelerometer claiming to be a gyroscope.
+        """
+        hints = typing.get_type_hints(target)
         out = []
 
-        if {"f_low", "f_ref"} <= present:
-            out.append({"kind": "less_than", "fields": ["f_low", "f_ref"]})
-        if {"f_ref", "f_high"} <= present:
-            out.append({"kind": "less_than", "fields": ["f_ref", "f_high"]})
-        if "f_ref" in present:
-            out.append({
-                "kind": "at_most", "fields": ["f_ref"],
-                "external": "sampling.oversampled_nyquist",
-            })
+        for field in fields(target):
+            if field.name not in Capabilities._FIELDS:
+                raise KeyError(
+                    f"{target.__name__}.{field.name} has no entry in "
+                    f"Capabilities._FIELDS; studio cannot render it."
+                )
 
-        return out
+            spec = Capabilities._FIELDS[field.name]
+            optional = (field.default is not MISSING
+                        or field.default_factory is not MISSING)
 
-    @staticmethod
-    def sensor_fields() -> dict:
-        """
-        Channel -> the descriptors that channel's config accepts, with its noise
-        kinds already channel-resolved.
-
-        This is what studio renders a sensor panel from, in one call. The noise
-        block is nested rather than cross-referenced for the same reason
-        descriptors exist at all: a frontend joining two calls by field name is
-        the coupling being removed.
-
-        CHANNEL is excluded — it is a ClassVar, not a field, precisely so it
-        cannot be passed in. A subclass IS its channel (§8.2), and offering it as
-        an input would let an author declare an accelerometer that claims to be a
-        gyroscope.
-        """
-        from .constants import conventions
-        from .sensors import (
-            AccelerometerConfig, GyroscopeConfig, MagnetometerConfig,
-        )
-
-        classes = {
-            "accelerometer": AccelerometerConfig,
-            "gyroscope": GyroscopeConfig,
-            "magnetometer": MagnetometerConfig,
-        }
-
-        return {
-            channel: {
-                "fields": Capabilities._describe(classes[channel], channel),
-                "noise_kinds": Capabilities.noise_kinds(channel),
-                "constraints": [
-                    # A converter cannot span less than the clipping limit, or
-                    # it would quantise the top of the signal into nothing while
-                    # saturation claimed to permit it.
-                    {"kind": "at_least",
-                     "fields": ["quantisation_full_scale", "saturation"]},
-                ],
+            descriptor = {
+                "name": field.name,
+                "label": field.name.replace("_", " ").capitalize(),
+                "description": spec["description"],
+                "type": spec["type"],
+                "required": not optional,
+                "unit": Capabilities._unit(spec.get("unit"), channel),
+                "range": Capabilities._range(spec.get("range"), channel),
+                "shape": list(spec["shape"]) if spec.get("shape") else None,
+                "options": Capabilities._options(spec.get("options")),
+                "target": None,
+                "channel_dependent": str(
+                    spec.get("unit", "") or "").startswith("@")
+                    or str(spec.get("range", "") or "").startswith("@"),
             }
-            for channel in conventions.Channels.ALL
-        }
 
-    @staticmethod
-    def sampling_fields() -> list:
-        """Descriptors for profile.json's sampling block."""
-        from .sensors import SamplingConfig
-        return Capabilities._describe(SamplingConfig, None)
+            if spec["type"] == "ref":
+                descriptor["target"] = Capabilities._target(
+                    hints.get(field.name), registry)
 
-    # ── The document (§4.2, §4.4) ─────────────────────────────────────────────
+            out.append(descriptor)
 
-    @staticmethod
-    def document() -> dict:
-        """
-        Authored structures that are not flat dataclass fields.
-
-        SHAPE HINTS, NOT A SCHEMA LANGUAGE. This describes the anchor, the
-        timelines and the zone — inputs an author types, with a type, a unit and
-        a bound, exactly like a sensor field. That they live in nested
-        structures is an implementation accident, and letting it shape the API
-        would give studio two rendering paths for the same kind of input.
-
-        It deliberately does NOT describe the whole scenario.json tree. That is a
-        schema language, JSON Schema already exists, and §4.2 plus schema_version
-        already specify the format.
-
-        THE TIMELINE COLUMN NAMES are here rather than inferred: studio greys out
-        pitch and yaw when the attitude selector reads only roll, and
-        selectors()["attitude"][name]["authored_columns"] is what it compares
-        against.
-        """
-        from .constants import conventions, ranges
-
-        return {
-            "anchor_position": {
-                "fields": [
-                    _descriptor("latitude", type="float", unit="deg",
-                                range=ranges.AnchorRanges.LATITUDE),
-                    _descriptor("longitude", type="float", unit="deg",
-                                range=ranges.AnchorRanges.LONGITUDE),
-                    _descriptor("altitude", type="float", unit="m",
-                                range=ranges.AnchorRanges.ALTITUDE),
-                ],
-                "constraints": [],
-            },
-            "date": {
-                "fields": [
-                    # Bounded by the INSTALLED magnetic model, not by a range we
-                    # chose — which is why it is not in AnchorRanges. A date
-                    # passing here and being rejected inside pygeomag would
-                    # surface deep in the generator.
-                    _descriptor("date", type="float", unit="decimal year",
-                                range=Capabilities._epoch_window()),
-                ],
-                "constraints": [],
-            },
-            "timelines": {
-                "position": {
-                    "value_shape": [3],
-                    "columns": list(conventions.Frames.WORLD),
-                    "unit": conventions.Units.POSITION,
-                    "keyframe_count": list(ranges.TimelineRanges.KEYFRAME_COUNT),
-                },
-                "attitude": {
-                    "value_shape": [3],
-                    "columns": ["roll", "pitch", "yaw"],
-                    "unit": conventions.Angles.AUTHORED,
-                    "keyframe_count": list(ranges.TimelineRanges.KEYFRAME_COUNT),
-                },
-                "constraints": [
-                    # [v1 RESTRICTION] Both timelines start at zero and end
-                    # together, which removes extrapolation entirely. Density may
-                    # differ freely; only the endpoints are constrained.
-                    {"kind": "at_least", "fields": ["t"], "external": "0.0"},
-                    {"kind": "at_most", "fields": ["position.t", "attitude.t"],
-                     "external": "coincident_end"},
-                ],
-                "duration": list(ranges.TimelineRanges.DURATION),
-            },
-            "zone": {
-                "fields": [
-                    _descriptor(axis, type="vector", shape=(2,), unit="m",
-                                range=ranges.ZoneRanges.COORDINATE,
-                                required=False)
-                    for axis in ("x", "y", "z")
-                ],
-                "constraints": [
-                    # extent bounds (max - min), a DERIVED quantity with no field
-                    # of its own — so it is a constraint rather than a
-                    # descriptor. A descriptor named "extent" would invite studio
-                    # to render an input for something nobody types.
-                    {"kind": "at_most", "fields": ["x", "y", "z"],
-                     "external": f"extent <= {ranges.ZoneRanges.EXTENT[1]}"},
-                    {"kind": "at_least", "fields": ["x", "y", "z"],
-                     "external": f"extent >= {ranges.ZoneRanges.EXTENT[0]}"},
-                ],
-            },
-            "limits": {
-                "fields": [
-                    _descriptor("max_velocity", type="float", required=False,
-                                unit=conventions.Units.VELOCITY,
-                                range=ranges.LimitRanges.VELOCITY),
-                    _descriptor("max_acceleration", type="float", required=False,
-                                unit=conventions.Units.ACCELERATION,
-                                range=ranges.LimitRanges.ACCELERATION),
-                    _descriptor("max_lateral_acceleration", type="float",
-                                required=False,
-                                unit=conventions.Units.ACCELERATION,
-                                range=ranges.LimitRanges.LATERAL),
-                    _descriptor("max_jerk", type="float", required=False,
-                                unit=conventions.Units.JERK,
-                                range=ranges.LimitRanges.JERK),
-                    _descriptor("max_angular_rate", type="float", required=False,
-                                unit=conventions.Units.ANGULAR_RATE,
-                                range=ranges.LimitRanges.ANGULAR_RATE),
-                    _descriptor("enforce", type="enum", default="warn",
-                                options=Capabilities._enforcement()),
-                ],
-                "constraints": [],
-                # Declared but NOT CHECKED in v1 (§6.2): angular rate comes from
-                # the attitude generator, which has no structural interface, so
-                # it cannot be evaluated exactly. Surfaced so studio can mark the
-                # input rather than implying a verdict that never arrives.
-                "unchecked": ["max_angular_rate"],
-            },
-            "generation": {
-                "fields": [
-                    # NOT an enum here: the permitted orders depend on the
-                    # resolved kinematic selector (§5.3), so the vocabulary
-                    # lives in selectors()["kinematic"][name]["spline_orders"]
-                    # and changes when the selector does. A fixed options list
-                    # would offer 5 for a generator that only does cubic.
-                    _descriptor("spline_order", type="int"),
-                ],
-                "constraints": [
-                    # The §5.4 four-way rule: keyframe count must reach the
-                    # resolved generator's minimum for the chosen order. Studio
-                    # can evaluate it from selectors() plus the timeline length,
-                    # which is what stops an author discovering it on export.
-                    {"kind": "at_least", "fields": ["position.keyframes"],
-                     "external": "kinematic.minimum_keyframes(spline_order)"},
-                ],
-            },
-        }
-
-    # ── Evaluation ────────────────────────────────────────────────────────────
-
-    @staticmethod
-    def estimators() -> dict:
-        """
-        Registered estimator names, with their versions.
-
-        §1.3 — the ONE method that touches ahrs/, imported locally so a caller
-        asking only about generation never loads it.
-
-        The version is instantiated to read, because §12.1 makes it a property
-        rather than a class attribute: an adapter reports the WRAPPED library's
-        version, which it can only know at runtime.
-        """
-        from .ahrs import EstimatorRegistry
-
-        out = {}
-        for name in EstimatorRegistry.names():
-            try:
-                out[name] = {"version": EstimatorRegistry.resolve(name)().version}
-            except Exception:
-                # An estimator that cannot be constructed without arguments
-                # still exists and should still be listed.
-                out[name] = {"version": "unknown"}
         return out
 
     @staticmethod
-    def constraints() -> list:
+    def _target(annotation, registry: dict) -> str | None:
         """
-        Constraint names, in bit order, for labelling the flag array.
+        Which described class a ref points at.
 
-        From Violation.checked(), so RATE — reserved but not evaluated in v1 —
-        does not appear. A frontend offering a slider the checker silently
-        ignores is worse than one that does not offer it.
+        Strips Optional, then matches against the registry by identity. An
+        annotation naming an undescribed class returns None rather than
+        guessing — studio then knows the field exists and that it has nothing
+        to fetch.
         """
-        from .sensors.constraints import Violation
-        return list(Violation.names())
+        candidates = typing.get_args(annotation) or (annotation,)
+        for candidate in candidates:
+            for name, described in registry.items():
+                if candidate is described:
+                    return name
+        return None
 
-    # ── Vocabularies ──────────────────────────────────────────────────────────
+    # ── Resolution helpers ────────────────────────────────────────────────────
 
     @staticmethod
-    def enumerations() -> dict:
-        """
-        The AUTHORED closed vocabularies — those that appear in a file and render
-        as a dropdown.
+    def _unit(key, channel):
+        from .constants import conventions
 
-        Tiers and Channels are absent deliberately. Neither is authored: a tier
-        is chosen by the caller at check time, a channel is structural (§8.2).
-        Exposing them would invite a frontend to offer a choice that does not
-        exist.
+        if not key:
+            return None
+        if key == "@density":
+            return (conventions.Units.NOISE_DENSITY[channel]
+                    if channel else None)
+        if key == "@channel":
+            return {
+                "accelerometer": conventions.Units.SPECIFIC_FORCE,
+                "gyroscope": conventions.Units.ANGULAR_RATE,
+                "magnetometer": conventions.Units.MAGNETIC_FIELD,
+            }.get(channel)
+        return key
+
+    @staticmethod
+    def _range(key, channel):
         """
+        Resolve a bound. Returns None for a channel-dependent bound with no
+        channel — the unresolved form, flagged on the descriptor so studio knows
+        why rather than treating it as unbounded.
+        """
+        from .constants import physical, ranges
+
+        if not key:
+            return None
+        if key == "@epoch":
+            return list(physical.Magnetic.EPOCH_WINDOW)
+        if key.startswith("@"):
+            if channel is None:
+                return None
+            table = {"@density": ranges.NoiseRanges.DENSITY,
+                     "@saturation": ranges.SensorRanges.SATURATION,
+                     "@bias": ranges.SensorRanges.BIAS}[key]
+            bound = table.get(channel)
+            return list(bound) if bound else None
+
+        for namespace in (ranges.LimitRanges, ranges.ZoneRanges,
+                          ranges.AnchorRanges, ranges.TimelineRanges,
+                          ranges.SamplingRanges, ranges.SensorRanges,
+                          ranges.NoiseRanges):
+            if hasattr(namespace, key):
+                return list(getattr(namespace, key))
+        return None
+
+    @staticmethod
+    def _options(key):
+        """Vocabulary for an enum, from whatever resolves it (§5.3)."""
+        if not key:
+            return None
+
         from .constants import enumerations
-        return {
-            "endpoint_conditions": list(enumerations.Endpoints.CONDITIONS),
-            "enforce": list(enumerations.Enforcement.ACTIONS),
-        }
+        from .sensors.generators import GeneratorRegistry
+
+        if key == "kinematic":
+            return list(GeneratorRegistry.kinematic_selectors())
+        if key == "attitude":
+            return list(GeneratorRegistry.attitude_selectors())
+        if key == "magnetic":
+            return list(GeneratorRegistry.magnetic_selectors())
+        if key == "endpoint_conditions":
+            return list(enumerations.Endpoints.CONDITIONS)
+        if key == "enforce":
+            return list(enumerations.Enforcement.ACTIONS)
+        return None
+
+    # ── Reading the output ────────────────────────────────────────────────────
 
     @staticmethod
     def conventions() -> dict:
@@ -483,11 +631,14 @@ class Capabilities:
         Frame, unit and representation conventions.
 
         studio plots quaternions and vectors and cannot do so correctly without
-        the order, the sign rule and the body frame. These are the same values
-        §4.8 echoes into output metadata — a frontend and a downstream consumer
-        need identical facts.
+        the order, the sign rule and the body frame — and an aerospace reader
+        assuming FRD instead of FLU reads every gyro sign backwards while the
+        magnitudes stay plausible. These are the same values output metadata
+        carries, because a frontend and a downstream consumer need identical
+        facts.
         """
         from .constants import conventions
+
         return {
             "frames": {
                 "world": conventions.Frames.WORLD,
@@ -506,186 +657,42 @@ class Capabilities:
                 "internal": conventions.Angles.INTERNAL,
                 "euler_sequence": conventions.Angles.EULER_SEQUENCE,
             },
-            "units": {
-                "position": conventions.Units.POSITION,
-                "velocity": conventions.Units.VELOCITY,
-                "acceleration": conventions.Units.ACCELERATION,
-                "jerk": conventions.Units.JERK,
-                "specific_force": conventions.Units.SPECIFIC_FORCE,
-                "angular_rate": conventions.Units.ANGULAR_RATE,
-                "magnetic_field": conventions.Units.MAGNETIC_FIELD,
-            },
             "channels": list(conventions.Channels.ALL),
         }
-
-    # ── Versions ──────────────────────────────────────────────────────────────
 
     @staticmethod
     def schema_versions() -> dict:
         """
-        Current file-format versions, so studio can refuse a file it cannot parse
-        BEFORE attempting to (§4.5).
+        Current file-format versions, so studio refuses a file it cannot parse
+        before attempting to.
 
-        Keyed by SchemaKeys, whose strings are part of the studio/library
-        contract — renaming one breaks a frontend even though no format moved.
+        Keyed by SchemaKeys, whose strings are part of the studio contract —
+        renaming one breaks a frontend even though no format moved.
         """
         from .constants import schema
+
         return {
             schema.SchemaKeys.SCENARIO: schema.Schema.SCENARIO_CURRENT,
             schema.SchemaKeys.PROFILE: schema.Schema.PROFILE_CURRENT,
             schema.SchemaKeys.OUTPUT: schema.Schema.OUTPUT_CURRENT,
         }
 
-    @staticmethod
-    def library_versions() -> dict:
-        """
-        Installed versions, for §13.4's reproducibility record.
-
-        DEGRADES, DOES NOT RAISE. importlib.metadata raises for a package with no
-        dist-info — the normal state when running from a source tree that was
-        never pip-installed — and a frontend filling a version bar must not crash
-        over that.
-        """
-        from importlib.metadata import PackageNotFoundError, version
-
-        out = {}
-        for package in ("emendo", "numpy", "scipy", "pygeomag"):
-            try:
-                out[package] = version(package)
-            except PackageNotFoundError:
-                out[package] = "unknown"
-        return out
-
-    # ── Reflection helpers ────────────────────────────────────────────────────
-
-    @staticmethod
-    def _describe(config_class, channel: str | None) -> list:
-        """
-        Descriptors for every field of a config dataclass.
-
-        THE FIELD LIST IS REFLECTED AND AUTHORITATIVE. _RENDERING supplies only
-        type, unit, shape and bound — a field missing from it raises rather than
-        being skipped, because a silently unrenderable field is a form studio
-        would draw wrong without noticing. tests/test_capabilities.py asserts
-        the two agree for every config class.
-
-        ClassVars are excluded automatically: dataclasses.fields does not report
-        them, which is why CHANNEL cannot leak into a form.
-        """
-        out = []
-        for field in fields(config_class):
-            if field.name not in Capabilities._RENDERING:
-                raise KeyError(
-                    f"{config_class.__name__}.{field.name} has no entry in "
-                    f"Capabilities._RENDERING; studio cannot render it. Add "
-                    f"(type, unit_key, range_key, shape)."
-                )
-
-            kind, unit_key, range_key, shape = Capabilities._RENDERING[field.name]
-            has_default = (field.default is not MISSING
-                           or field.default_factory is not MISSING)
-
-            out.append(_descriptor(
-                field.name,
-                type = kind,
-                required = not has_default,
-                default = None if field.default is MISSING else field.default,
-                unit = Capabilities._unit(unit_key, channel),
-                range = Capabilities._range(range_key, channel),
-                shape = shape,
-                options = Capabilities._options(field.name),
-                channel_dependent = (unit_key or "").startswith("@")
-                                    or (range_key or "").startswith("@"),
-            ))
-        return out
-
-    @staticmethod
-    def _unit(key: str | None, channel: str | None) -> str | None:
-        """Resolve a unit key, which may need a channel."""
-        from .constants import conventions
-
-        if key is None:
-            return None
-        if key == "@density":
-            return (conventions.Units.NOISE_DENSITY[channel]
-                    if channel else None)
-        if key == "@channel":
-            return {
-                "accelerometer": conventions.Units.SPECIFIC_FORCE,
-                "gyroscope": conventions.Units.ANGULAR_RATE,
-                "magnetometer": conventions.Units.MAGNETIC_FIELD,
-            }.get(channel)
-        return key
-
-    @staticmethod
-    def _range(key: str | None, channel: str | None):
-        """
-        Resolve a range key against constants, which may need a channel.
-
-        Returns None for a channel-dependent bound with no channel supplied —
-        that is the unresolved form noise_kinds() produces, and
-        `channel_dependent` on the descriptor tells studio why.
-        """
-        from .constants import ranges
-
-        if key is None:
-            return None
-        if key.startswith("@"):
-            if channel is None:
-                return None
-            table = {"@density": ranges.NoiseRanges.DENSITY,
-                     "@saturation": ranges.SensorRanges.SATURATION,
-                     "@bias": ranges.SensorRanges.BIAS}[key]
-            return table.get(channel)
-
-        for namespace in (ranges.NoiseRanges, ranges.SensorRanges,
-                          ranges.SamplingRanges, ranges.LimitRanges):
-            if hasattr(namespace, key):
-                return getattr(namespace, key)
-        return None
-
-    @staticmethod
-    def _options(name: str):
-        """Vocabulary for an enum field, from the registry that resolves it."""
-        if name == "noise":
-            from .sensors.noises import NoiseRegistry
-            return list(NoiseRegistry.kinds())
-        if name == "enforce":
-            from .constants import enumerations
-            return list(enumerations.Enforcement.ACTIONS)
-        return None
-
-    @staticmethod
-    def _enforcement() -> list:
-        from .constants import enumerations
-        return list(enumerations.Enforcement.ACTIONS)
-
-    @staticmethod
-    def _epoch_window() -> list:
-        from .constants import physical
-        return list(physical.Magnetic.EPOCH_WINDOW)
-
     # ── Everything ────────────────────────────────────────────────────────────
 
     @staticmethod
-    def describe() -> dict:
+    def describe_all() -> dict:
         """
-        Every capability in one call — what studio fetches on startup.
+        The whole surface in one call, for a frontend that would rather pay once
+        at startup than make a dozen round trips.
 
-        Note this DOES load both halves, since estimators() touches ahrs/. The
-        per-method imports keep granular calls cheap; a caller wanting everything
-        has already opted in.
+        The per-class calls remain the primary interface — this is a
+        convenience over them, not a different answer.
         """
         return {
-            "selectors": Capabilities.selectors(),
-            "noise_kinds": Capabilities.noise_kinds(),
-            "sensor_fields": Capabilities.sensor_fields(),
-            "sampling_fields": Capabilities.sampling_fields(),
-            "document": Capabilities.document(),
-            "estimators": Capabilities.estimators(),
-            "constraints": Capabilities.constraints(),
-            "enumerations": Capabilities.enumerations(),
+            "noises": Capabilities.noises(),
+            "generators": Capabilities.generators(),
+            "types": {name: Capabilities.describe(name)
+                      for name in Capabilities.described()},
             "conventions": Capabilities.conventions(),
             "schema_versions": Capabilities.schema_versions(),
-            "library_versions": Capabilities.library_versions(),
         }

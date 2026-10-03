@@ -13,6 +13,7 @@ import errno
 import socket
 import threading
 import time
+import json
 import urllib.request
 
 import pytest
@@ -57,7 +58,10 @@ def test_capabilities_is_describe_plus_two_null_keys(client):
     body = response.get_json()
     assert body.pop("channels") is None           # studio §5 item 9, not landed
     assert body.pop("studio_version") is None     # studio §16.6, not settled
-    assert body == Capabilities.describe()        # FLAT: nothing else added
+    # FLAT: nothing else added. Compared after a JSON round trip, because
+    # generators()["kinematic"][...]["minimum_keyframes"] is keyed by int
+    # spline order, and JSON object keys are always strings.
+    assert body == json.loads(json.dumps(Capabilities.describe_all()))
 
 
 def test_head_on_a_get_endpoint_is_automatic(client):
@@ -126,7 +130,7 @@ def test_unhandled_exception_is_500_with_type_and_message(client, monkeypatch,
     def explode():
         raise RuntimeError("probe")
 
-    monkeypatch.setattr(Capabilities, "describe", staticmethod(explode))
+    monkeypatch.setattr(Capabilities, "describe_all", staticmethod(explode))
     response = client.get("/api/capabilities")
     assert response.status_code == 500
     assert response.get_json() == {
