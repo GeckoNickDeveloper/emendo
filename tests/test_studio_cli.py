@@ -9,6 +9,7 @@ NOT `integration`: the server is replaced by fakes, so this runs without the
 """
 
 import errno
+from pathlib import Path
 
 import pytest
 
@@ -57,7 +58,21 @@ def test_arguments_reach_the_server(fake, argv, port, launch, dev):
     recorder = fake()
     assert main(argv) == 0
     assert recorder.port == port
-    assert recorder.serve_kwargs == {"launch": launch, "dev": dev}
+    assert recorder.serve_kwargs == {"workspace": Path.cwd(), "launch": launch,
+                                     "dev": dev}
+
+
+def test_workspace_reaches_the_server(fake, tmp_path):
+    recorder = fake()
+    assert main(["studio", "--workspace", str(tmp_path)]) == 0
+    assert recorder.serve_kwargs["workspace"] == tmp_path.resolve()
+
+
+def test_a_missing_workspace_is_refused_by_argparse(fake, tmp_path):
+    """A typo must not silently become a new, empty workspace."""
+    with pytest.raises(SystemExit) as raised:
+        main(["studio", "--workspace", str(tmp_path / "nope")])
+    assert raised.value.code == 2
 
 
 @pytest.mark.parametrize("value", ["0", "65536", "-1", "abc", "42.0"])
@@ -67,7 +82,7 @@ def test_port_outside_1_to_65535_is_refused_by_argparse(fake, value):
     assert raised.value.code == 2
 
 
-@pytest.mark.parametrize("module", ["flask", "werkzeug"])
+@pytest.mark.parametrize("module", ["flask", "werkzeug", "pydantic"])
 def test_missing_extra_is_one_line_and_exit_2(fake, capsys, module):
     fake(bind_raises = ModuleNotFoundError(f"No module named {module!r}",
                                            name = module))

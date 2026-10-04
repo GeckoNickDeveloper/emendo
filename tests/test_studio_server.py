@@ -40,13 +40,21 @@ def no_bundle(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def client():
-    return create_app().test_client()
+def workspace(tmp_path):
+    """An empty workspace: the server reads and writes documents only here."""
+    root = tmp_path / "workspace"
+    root.mkdir()
+    return root
 
 
 @pytest.fixture
-def dev_client():
-    return create_app(dev = True).test_client()
+def client(workspace):
+    return create_app(workspace = workspace).test_client()
+
+
+@pytest.fixture
+def dev_client(workspace):
+    return create_app(workspace = workspace, dev = True).test_client()
 
 
 # ─── GET /api/capabilities (studio §4.3) ───────────────────────────────────────
@@ -141,9 +149,10 @@ def test_unhandled_exception_is_500_with_type_and_message(client, monkeypatch,
     assert "RuntimeError: probe" in caplog.text    # traceback on the console
 
 
-def test_error_registry_matches_studio_4_8_statuses():
-    """studio §4.8's table: five statuses, one code each."""
-    assert sorted(status for status, _ in ERRORS.values()) == [400, 404, 418, 422, 500]
+def test_error_registry_statuses():
+    """One code per meaning; 409 has three, each a different conflict."""
+    assert sorted(status for status, _ in ERRORS.values()) == \
+        [400, 404, 409, 409, 409, 418, 422, 500]
 
 
 # ─── --dev CORS (studio §3.5) ──────────────────────────────────────────────────
@@ -181,7 +190,7 @@ def test_dev_preflight_is_204(dev_client):
     assert response.status_code == 204
     assert response.content_type == BARE_CONTENT_TYPE
     assert response.headers["Access-Control-Allow-Origin"] == LOOPBACK
-    assert response.headers["Access-Control-Allow-Methods"] == "GET, POST"
+    assert response.headers["Access-Control-Allow-Methods"] == "GET, POST, PUT"
     assert response.headers["Access-Control-Allow-Headers"] == "Content-Type"
 
 
@@ -306,8 +315,8 @@ _SWEEP = [
 
 @pytest.mark.parametrize("dev", [False, True])
 @pytest.mark.parametrize("method,path", _SWEEP)
-def test_no_response_is_html(method, path, dev):
-    response = create_app(dev = dev).test_client().open(
+def test_no_response_is_html(method, path, dev, workspace):
+    response = create_app(workspace = workspace, dev = dev).test_client().open(
         path, method = method, headers = {"Origin": LOOPBACK})
     assert "html" not in response.content_type
     assert b"<" not in response.data
@@ -317,24 +326,24 @@ def _explode(*args, **kwargs):
     raise ValueError("this handler is broken too")
 
 
-def test_a_failing_500_handler_still_answers_bare(monkeypatch):
+def test_a_failing_500_handler_still_answers_bare(monkeypatch, workspace):
     """_internal_error raising sends Flask to its InternalServerError fallback,
     which _http_error turns bare."""
     monkeypatch.setattr(_app, "_internal_error", _explode)
     monkeypatch.setattr(Capabilities, "describe", staticmethod(_explode))
-    response = create_app().test_client().get("/api/capabilities")
+    response = create_app(workspace = workspace).test_client().get("/api/capabilities")
     assert response.status_code == 500
     assert response.data == b""
     assert response.content_type == BARE_CONTENT_TYPE
 
 
-def test_every_handler_failing_still_answers_bare(monkeypatch, caplog):
+def test_every_handler_failing_still_answers_bare(monkeypatch, caplog, workspace):
     """Both handlers raising: the exception escapes Flask and _no_html_guard is
     the only thing between it and werkzeug's HTML 500."""
     monkeypatch.setattr(_app, "_internal_error", _explode)
     monkeypatch.setattr(_app, "_http_error", _explode)
     monkeypatch.setattr(Capabilities, "describe", staticmethod(_explode))
-    response = create_app().test_client().get("/api/capabilities")
+    response = create_app(workspace = workspace).test_client().get("/api/capabilities")
     assert response.status_code == 500
     assert response.data == b""
     assert response.content_type == BARE_CONTENT_TYPE
@@ -342,7 +351,7 @@ def test_every_handler_failing_still_answers_bare(monkeypatch, caplog):
 
 
 @pytest.fixture
-def live_port(monkeypatch):
+def live_port(monkeypatch, workspace):
     """A real server on a real socket, torn down after the test."""
     captured = {}
     real = _serve.make_server
@@ -355,7 +364,8 @@ def live_port(monkeypatch):
     sock = bind(0)
     port = sock.getsockname()[1]
     thread = threading.Thread(target = serve, args = (sock,),
-                              kwargs = {"launch": False, "dev": False},
+                              kwargs = {"workspace": workspace, "launch": False,
+                                        "dev": False},
                               daemon = True)
     thread.start()
     deadline = time.monotonic() + 5
@@ -425,19 +435,21 @@ class _InterruptedServer:
 
 
 @pytest.mark.parametrize("launch", [True, False])
-def test_browser_opens_only_when_asked_and_after_bind(monkeypatch, capsys, launch):
+def test_browser_opens_only_when_asked_and_after_bind(monkeypatch, capsys, launch,
+                                                     workspace):
     opened = []
     monkeypatch.setattr(_serve, "make_server", lambda *a, **k: _InterruptedServer())
     monkeypatch.setattr(_serve.webbrowser, "open", opened.append)
     sock = bind(0)
     url = f"http://127.0.0.1:{sock.getsockname()[1]}/"
 
-    assert serve(sock, launch = launch, dev = False) == 0     # Ctrl-C -> 0
+    assert serve(sock, workspace = workspace, launch = launch,
+                 dev = False) == 0                           # Ctrl-C -> 0
     assert opened == ([url] if launch else [])
     assert url in capsys.readouterr().out
 
 
-def test_serve_answers_on_the_socket_it_was_given(monkeypatch):
+def test_serve_answers_on_the_socket_it_was_given(monkeypatch, workspace):
     """End to end over a real socket: bind, hand over by fd, serve, shut down."""
     captured = {}
     real = _serve.make_server
@@ -450,7 +462,8 @@ def test_serve_answers_on_the_socket_it_was_given(monkeypatch):
     sock = bind(0)
     port = sock.getsockname()[1]
     thread = threading.Thread(target = serve, args = (sock,),
-                              kwargs = {"launch": False, "dev": False},
+                              kwargs = {"workspace": workspace, "launch": False,
+                                        "dev": False},
                               daemon = True)
     thread.start()
     try:

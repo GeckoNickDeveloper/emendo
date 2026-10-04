@@ -73,7 +73,7 @@ def bind(port: int) -> socket.socket:
     return sock
 
 
-def serve(sock: socket.socket, *, launch: bool, dev: bool) -> int:
+def serve(sock: socket.socket, *, workspace, launch: bool, dev: bool) -> int:
     """
     Serve on `sock` until Ctrl-C, then shut down cleanly. Returns 0.
 
@@ -84,13 +84,16 @@ def serve(sock: socket.socket, *, launch: bool, dev: bool) -> int:
 
     port = sock.getsockname()[1]
     try:
-        server = make_server(HOST, port, create_app(dev = dev), threaded = True,
-                             request_handler = _PlainErrors, fd = sock.fileno())
+        server = make_server(HOST, port,
+                             create_app(workspace = workspace, dev = dev),
+                             threaded = True, request_handler = _PlainErrors,
+                             fd = sock.fileno())
     finally:
         sock.close()        # werkzeug holds its own duplicate of the descriptor
 
     url = f"http://{HOST}:{port}/"
     print(f"emendo studio: {url}")
+    print(f"workspace: {workspace}")
     if dev:
         print("dev mode: CORS open to loopback origins; request log on")
     if launch:

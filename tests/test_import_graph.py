@@ -70,6 +70,13 @@ SENSORS_FORBIDDEN: dict[str, set[str]] = {
 # _imu_config is NOT here: profile parsing needs IMUConfig.
 STUDIO_FORBIDDEN_SENSORS = {"devices", "noises", "_imu"}
 
+# The ONE exception (ruling): studio may name NoiseRegistry, the vocabulary of
+# noise kinds and their fields, imported from the noises package itself. It
+# needs it to keep only a kind's own fields in a profile it edits; it never
+# builds or applies a noise process. To be replaced by a capabilities entry
+# mapping kind -> fields once that interface settles.
+STUDIO_NOISES_PACKAGE = "emendo.sensors.noises"
+STUDIO_NOISES_ALLOWED = {"NoiseRegistry"}
 
 # ─── Model ─────────────────────────────────────────────────────────────────────
 
@@ -268,7 +275,10 @@ def test_studio_stops_at_ground_truth():
     bad = [f"{e}  (studio may not import sensors/{_sensors_sub(e.dst)})"
            for e in EDGES
            if _top(e.src) == "studio"
-           and _sensors_sub(e.dst) in STUDIO_FORBIDDEN_SENSORS]
+           and _sensors_sub(e.dst) in STUDIO_FORBIDDEN_SENSORS
+           # the noises PACKAGE is the exception's door; which names pass
+           # through it is checked by name in the next test
+           and e.dst != STUDIO_NOISES_PACKAGE]
     assert not bad, "studio §2.1 violated:\n  " + "\n  ".join(bad)
 
 
@@ -299,6 +309,9 @@ def test_studio_never_names_the_device_stage_through_sensors():
     carry the violation. A star import from sensors is refused outright, since
     it brings IMU with it.
 
+    Names imported from the noises package itself are checked here too: only
+    STUDIO_NOISES_ALLOWED may pass (the ruling's one exception).
+
     Blind spot, accepted: `from .. import sensors` followed by `sensors.IMU` is
     attribute access, not an import, and no static import check can see it.
     """
@@ -309,10 +322,22 @@ def test_studio_never_names_the_device_stage_through_sensors():
         package = _package_of(src, path.name == "__init__.py")
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                # `import emendo.sensors.noises` would bypass the name check
+                bad += [f"{src}:{node.lineno} -> {alias.name}"
+                        for alias in node.names
+                        if alias.name == STUDIO_NOISES_PACKAGE]
+                continue
             if not isinstance(node, ast.ImportFrom):
                 continue
             dst = (_resolve(package, node.level, node.module)[0] if node.level
                    else node.module or "")
+            if dst == STUDIO_NOISES_PACKAGE:
+                bad += [f"{src}:{node.lineno} -> {dst}.{alias.name}  (only "
+                        f"{sorted(STUDIO_NOISES_ALLOWED)} may be named)"
+                        for alias in node.names
+                        if alias.name not in STUDIO_NOISES_ALLOWED]
+                continue
             if dst != "emendo.sensors":
                 continue
             for alias in node.names:

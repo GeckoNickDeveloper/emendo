@@ -3,7 +3,11 @@ The WSGI application (studio §3.4, §3.5).
 
 ROUTING, IN THREE PARTS:
 
-    /api/capabilities   the one endpoint step 1 builds (studio §14 step 1)
+    /api/capabilities   the reflection surface
+    /api/files          the workspace's scenarios and profiles
+    /api/scenario...    the open scenario: new, load, read, edit, solve,
+                        report, save
+    /api/profile...     the open profile: new, load, read, replace, save
     /api/<anything>     418 unknown_endpoint (studio §3.5, §4.8)
     everything else     the Angular bundle in client/ (studio §3.5), GET only;
                         any other method -> bare 405
@@ -55,32 +59,64 @@ import sys
 from pathlib import Path
 
 from flask import Flask, current_app, jsonify, request, send_from_directory
+from pydantic import BaseModel, ValidationError
 from werkzeug.exceptions import HTTPException, MethodNotAllowed
 
 from ..capabilities import Capabilities
 from . import _cors
+from ..errors import EmendoError
+from ..sensors.generators import Generator
+from ..sensors.noises import NoiseRegistry       # the boundary's one exception
+from . import _cors, _templates
 from ._bare import BARE_CONTENT_TYPE, bare
+from ._dto import (
+    KeyframesIn, LoadIn, NewIn, ProfileIn, RenderQuery, SaveIn, SettingsIn,
+)
 from ._errors import ErrorCode, error_response
+from ._files import Workspace, is_file_name_safe
+from ._solve import FAST_FREQUENCY, authored_frequency, report, solve
+from ._store import PROFILE, SCENARIO, Slot, Store
 
 # Implementation
 API_PREFIX = "/api/"
 CLIENT_DIR = Path(__file__).parent / "client"
 
 
-def create_app(*, dev: bool = False) -> Flask:
+def create_app(*, workspace: Path, dev: bool = False) -> Flask:
     """
-    The application. `dev` installs CORS for loopback origins (studio §3.5).
+    The application, serving documents from `workspace`. `dev` installs CORS for
+    loopback origins (studio §3.5).
+
+    The store hangs off the app (app.extensions), not off the module, so two
+    apps — two tests — never share state.
 
     No static folder: Flask's default /static route would be a second file
     server beside the bundle's, answering /static/... on its own terms.
     """
     app = Flask(__name__, static_folder = None)
+    app.extensions["studio"] = Store(Workspace(workspace))
 
     _route(app, "/api/capabilities", _capabilities)
+    _route(app, "/api/files", _files)
+    _route(app, "/api/scenario", _scenario_get)
+    _route(app, "/api/scenario/new", _scenario_new, "POST")
+    _route(app, "/api/scenario/load", _scenario_load, "POST")
+    _route(app, "/api/scenario/save", _scenario_save, "POST")
+    _route(app, "/api/scenario/keyframes", _scenario_keyframes, "PUT")
+    _route(app, "/api/scenario/settings", _scenario_settings, "PUT")
+    _route(app, "/api/scenario/solve", _scenario_solve)
+    _route(app, "/api/scenario/report", _scenario_report)
+    _route(app, "/api/profile", _profile_get)
+    _route(app, "/api/profile", _profile_put, "PUT")
+    _route(app, "/api/profile/new", _profile_new, "POST")
+    _route(app, "/api/profile/load", _profile_load, "POST")
+    _route(app, "/api/profile/save", _profile_save, "POST")
     _route(app, "/api/<path:rest>", _unknown_endpoint)
     _route(app, "/", _client)
     _route(app, "/<path:rest>", _client)
 
+    app.register_error_handler(ValidationError, _malformed)
+    app.register_error_handler(_Refused, lambda refused: refused.response)
     app.register_error_handler(HTTPException, _http_error)
     app.register_error_handler(Exception, _internal_error)
 
@@ -91,9 +127,10 @@ def create_app(*, dev: bool = False) -> Flask:
     return app
 
 
-def _route(app: Flask, rule: str, view) -> None:
-    """GET only, and never an automatic OPTIONS answer (see module docstring)."""
-    app.add_url_rule(rule, view_func = view, methods = ["GET"],
+def _route(app: Flask, rule: str, view, method: str = "GET") -> None:
+    """One method per rule, and never an automatic OPTIONS answer (see module
+    docstring)."""
+    app.add_url_rule(rule, view_func = view, methods = [method],
                      provide_automatic_options = False)
 
 
@@ -115,6 +152,332 @@ def _capabilities():
     body.setdefault("channels", None)
     body["studio_version"] = None
     return jsonify(body)
+
+
+# ── Documents ─────────────────────────────────────────────────────────────────
+
+def _store() -> Store:
+    return current_app.extensions["studio"]
+
+
+def _body(model: type[BaseModel]):
+    """The request body as `model`. An absent or non-JSON body counts as {}, so
+    a model whose fields all have defaults accepts an empty POST."""
+    return model.model_validate(request.get_json(silent = True) or {})
+
+
+def _document(slot: Slot) -> dict | None:
+    if slot.document is None:
+        return None
+    return slot.kind.serializer.to_dict(slot.document)
+
+
+def _files():
+    store = _store()
+    return jsonify(scenarios = store.workspace.names(SCENARIO.folder),
+                   profiles = store.workspace.names(PROFILE.folder))
+
+
+class _Refused(Exception):
+    """Abandon a request with an error response. Raised before anything is
+    committed, so a refused request leaves the store exactly as it was."""
+
+    def __init__(self, response):
+        super().__init__()
+        self.response = response
+
+
+def _render() -> RenderQuery:
+    """The ?render= query, checked for structure. Parsed before the lock;
+    resolved to a frequency under it, since authored reads the open profile."""
+    return RenderQuery.model_validate(request.args.to_dict())
+
+
+def _resolve(store: Store, query: RenderQuery) -> tuple[str, float, list[str]]:
+    """(mode, frequency, warnings). Call with the store's lock held."""
+    if query.render == "custom":
+        return query.render, query.freq, []
+    if query.render == "fast":
+        return query.render, FAST_FREQUENCY, []
+    profile = store.slots[PROFILE.name].document
+    if profile is None:
+        raise _Refused(error_response(
+            ErrorCode.NO_DOCUMENT,
+            detail = "render=authored needs an open profile"))
+    frequency, warnings = authored_frequency(profile.config.sampling.frequency)
+    return query.render, frequency, warnings
+
+
+def _solved(store: Store, query: RenderQuery, scenario, generator) -> dict:
+    render, frequency, warnings = _resolve(store, query)
+    return solve(generator, render, frequency, warnings, scenario.limits)
+
+
+def _require_open(slot: Slot) -> None:
+    if slot.document is None:
+        raise _Refused(error_response(ErrorCode.NO_DOCUMENT))
+
+
+def _refuse_unsaved(slot: Slot, discard: bool) -> None:
+    """new and load never drop unsaved work silently (ruling)."""
+    if slot.document is not None and slot.unsaved and not discard:
+        raise _Refused(error_response(ErrorCode.UNSAVED_CHANGES))
+
+
+def _build_scenario(data: dict, source: str):
+    """
+    emendo is the validator: from_dict checks the document, and building the
+    Generator checks that it can actually be solved. Either failing is a 422
+    with emendo's own message.
+    """
+    try:
+        scenario = SCENARIO.serializer.from_dict(data, source = source)
+        return scenario, Generator(scenario.config)
+    except EmendoError as error:
+        raise _Refused(error_response(ErrorCode.INVALID_DOCUMENT,
+                                      detail = str(error))) from error
+
+
+def _scenario_get():
+    store = _store()
+    with store.lock:
+        slot = store.slots[SCENARIO.name]
+        return jsonify(document = _document(slot), unsaved = slot.unsaved)
+
+
+def _scenario_new():
+    body = _body(NewIn)
+    query = _render()
+    store = _store()
+    with store.lock:
+        slot = store.slots[SCENARIO.name]
+        _refuse_unsaved(slot, body.discard)
+        scenario, generator = _build_scenario(_templates.scenario(), "<new>")
+        solved = _solved(store, query, scenario, generator)
+        slot.document, slot.path, slot.unsaved = scenario, None, True
+        return jsonify(document = _document(slot), solve = solved)
+
+
+def _scenario_load():
+    body = _body(LoadIn)
+    query = _render()
+    store = _store()
+    with store.lock:
+        slot = store.slots[SCENARIO.name]
+        path = store.workspace.path(SCENARIO.folder, body.name)
+        if not path.is_file():
+            return error_response(ErrorCode.UNKNOWN_DOCUMENT, detail = body.name)
+        try:
+            data = store.workspace.read(path)
+        except ValueError as error:                   # JSONDecodeError and kin
+            return error_response(ErrorCode.INVALID_DOCUMENT,
+                                  detail = f"{path.name}: not JSON — {error}")
+        _refuse_unsaved(slot, body.discard)
+        scenario, generator = _build_scenario(
+            data, f"{SCENARIO.folder}/{path.name}")
+        solved = _solved(store, query, scenario, generator)
+        slot.document, slot.path, slot.unsaved = scenario, path, False
+        return jsonify(document = _document(slot), solve = solved)
+
+
+def _edit_scenario(change) -> object:
+    """
+    Apply `change` to the open scenario's file form and rebuild it through
+    emendo (ruling: the server holds no editing logic). Commits only if emendo
+    accepts the result AND it solves; otherwise the open scenario is untouched.
+    """
+    query = _render()
+    store = _store()
+    with store.lock:
+        slot = store.slots[SCENARIO.name]
+        _require_open(slot)
+        data = _document(slot)
+        change(data)
+        scenario, generator = _build_scenario(data, "<edit>")
+        solved = _solved(store, query, scenario, generator)
+        slot.document, slot.unsaved = scenario, True
+        return jsonify(solve = solved, unsaved = True)
+
+
+def _scenario_keyframes():
+    body = _body(KeyframesIn)
+
+    def change(data: dict) -> None:
+        authored = data["config"]["authored"]
+        for name in ("position", "attitude"):
+            keyframes = getattr(body, name)
+            authored[name] = {"t": [k.t for k in keyframes],
+                              "values": [list(k.values) for k in keyframes]}
+
+    return _edit_scenario(change)
+
+
+def _scenario_settings():
+    body = _body(SettingsIn)
+
+    def change(data: dict) -> None:
+        for key in ("name", "description", "version", "derived_from"):
+            data[key] = getattr(body, key)
+        config = data["config"]
+        config["authored"]["anchor"] = list(body.anchor)
+        config["authored"]["date"] = body.date
+        for key in ("kinematic", "attitude", "magnetic", "spline_order"):
+            config[key] = getattr(body, key)
+        config["endpoint_conditions"] = body.endpoint_conditions.model_dump()
+        # null means "no limit": the file omits it rather than writing null.
+        data["limits"] = {key: value for key, value
+                          in body.limits.model_dump().items()
+                          if value is not None}
+
+    return _edit_scenario(change)
+
+
+def _scenario_solve():
+    """The open scenario at another resolution. Changes nothing."""
+    query = _render()
+    store = _store()
+    with store.lock:
+        slot = store.slots[SCENARIO.name]
+        _require_open(slot)
+        scenario, generator = _build_scenario(_document(slot), "<open>")
+        return jsonify(_solved(store, query, scenario, generator))
+
+
+def _scenario_report():
+    """
+    emendo's exact constraint report for the open scenario: violation
+    intervals and peaks, plus sample counts on this render's grid. The tier is
+    `live` for fast and custom, `authoritative` for authored (ruling).
+    """
+    query = _render()
+    store = _store()
+    with store.lock:
+        slot = store.slots[SCENARIO.name]
+        _require_open(slot)
+        scenario, generator = _build_scenario(_document(slot), "<open>")
+        render, frequency, _ = _resolve(store, query)
+        return jsonify(report(generator, scenario.limits, render, frequency))
+
+
+# ── Profiles ──────────────────────────────────────────────────────────────────
+
+def _build_profile(data: dict, source: str):
+    """emendo is the validator; a rejection is a 422 with its own message."""
+    try:
+        return PROFILE.serializer.from_dict(data, source = source)
+    except EmendoError as error:
+        raise _Refused(error_response(ErrorCode.INVALID_DOCUMENT,
+                                      detail = str(error))) from error
+
+
+def _profile_data(body: ProfileIn) -> dict:
+    """
+    The DTO as emendo's file form.
+
+    Unset optionals (absent or null) are dropped, as emendo's own files omit
+    them. Each noise block keeps only its kind's own fields (ruling): the editor
+    sends every field so switching kinds loses nothing on screen, and this is
+    where the ones the kind does not take are let go. An unknown kind is left
+    untouched, for emendo to name in its 422.
+    """
+    data = body.model_dump(exclude_none = True)
+    for sensor in ("accelerometer", "gyroscope", "magnetometer"):
+        noise = data["config"][sensor]["noise"]
+        try:
+            fields = NoiseRegistry.required_fields(noise["kind"])
+        except KeyError:            # unknown kind: emendo's 422 will name it
+            continue
+        data["config"][sensor]["noise"] = {
+            "kind": noise["kind"],
+            **{name: noise[name] for name in fields if name in noise},
+        }
+    return data
+
+
+def _profile_get():
+    store = _store()
+    with store.lock:
+        slot = store.slots[PROFILE.name]
+        return jsonify(document = _document(slot), unsaved = slot.unsaved)
+
+
+def _profile_new():
+    body = _body(NewIn)
+    store = _store()
+    with store.lock:
+        slot = store.slots[PROFILE.name]
+        _refuse_unsaved(slot, body.discard)
+        profile = _build_profile(_templates.profile(), "<new>")
+        slot.document, slot.path, slot.unsaved = profile, None, True
+        return jsonify(document = _document(slot))
+
+
+def _profile_load():
+    body = _body(LoadIn)
+    store = _store()
+    with store.lock:
+        slot = store.slots[PROFILE.name]
+        path = store.workspace.path(PROFILE.folder, body.name)
+        if not path.is_file():
+            return error_response(ErrorCode.UNKNOWN_DOCUMENT, detail = body.name)
+        try:
+            data = store.workspace.read(path)
+        except ValueError as error:                   # JSONDecodeError and kin
+            return error_response(ErrorCode.INVALID_DOCUMENT,
+                                  detail = f"{path.name}: not JSON — {error}")
+        _refuse_unsaved(slot, body.discard)
+        profile = _build_profile(data, f"{PROFILE.folder}/{path.name}")
+        slot.document, slot.path, slot.unsaved = profile, path, False
+        return jsonify(document = _document(slot))
+
+
+def _profile_put():
+    """Replace the open profile with the body (ruling: whole-document PUT)."""
+    body = _body(ProfileIn)
+    store = _store()
+    with store.lock:
+        slot = store.slots[PROFILE.name]
+        _require_open(slot)
+        profile = _build_profile(_profile_data(body), "<edit>")
+        slot.document, slot.unsaved = profile, True
+        return jsonify(unsaved = True)
+
+
+def _profile_save():
+    body = _body(SaveIn)
+    store = _store()
+    with store.lock:
+        return _save(store, store.slots[PROFILE.name], body.overwrite)
+
+
+def _scenario_save():
+    body = _body(SaveIn)
+    store = _store()
+    with store.lock:
+        return _save(store, store.slots[SCENARIO.name], body.overwrite)
+
+
+def _save(store: Store, slot: Slot, overwrite: bool):
+    """
+    Write the open document to <folder>/<name>.json (ruling: the file name is
+    the `name` field). Writing over a DIFFERENT file than the one this document
+    came from needs `overwrite`; saving back to its own file never does.
+    """
+    if slot.document is None:
+        return error_response(ErrorCode.NO_DOCUMENT)
+    name = slot.document.name
+    if not is_file_name_safe(name):
+        return error_response(
+            ErrorCode.INVALID_DOCUMENT,
+            detail = f"name {name!r} cannot be a file name: use letters, "
+                     f"digits, '_' and '-' only")
+    target = store.workspace.path(slot.kind.folder, name)
+    if target.exists() and target != slot.path and not overwrite:
+        return error_response(ErrorCode.FILE_EXISTS,
+                              detail = f"{slot.kind.folder}/{target.name}")
+    store.workspace.write(target, _document(slot))
+    slot.path, slot.unsaved = target, False
+    return jsonify(name = name, unsaved = False)
 
 
 def _unknown_endpoint(rest: str = ""):
@@ -148,6 +511,13 @@ def _client(rest: str = ""):
 def _teapot():
     return error_response(ErrorCode.UNKNOWN_ENDPOINT,
                           detail = {"method": request.method, "path": request.path})
+
+
+def _malformed(error: ValidationError):
+    """A body that failed its DTO: 400, naming each offending field."""
+    detail = [{"path": ".".join(str(part) for part in item["loc"]),
+               "message": item["msg"]} for item in error.errors()]
+    return error_response(ErrorCode.MALFORMED_REQUEST, detail = detail)
 
 
 def _http_error(error: HTTPException):

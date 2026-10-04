@@ -24,6 +24,7 @@ dev = [
 ]
 studio = [
     "flask>=3.1",
+    "pydantic>=2"
 ]
 docs = [
     "sphinx",

@@ -23,12 +23,13 @@ while serving is never mislabelled as either.
 import argparse
 import errno
 import sys
+from pathlib import Path
 
 # Implementation
 DEFAULT_PORT = 4242
 
 # The modules whose absence means "the studio extra is not installed".
-EXTRA_MODULES = ("flask", "werkzeug")
+EXTRA_MODULES = ("flask", "werkzeug", "pydantic")
 
 
 def port_number(text: str) -> int:
@@ -43,8 +44,22 @@ def port_number(text: str) -> int:
     return value
 
 
-def command(*, port: int, launch: bool, dev: bool) -> int:
+def workspace_directory(text: str) -> Path:
+    """argparse type: an existing directory. Its scenarios/ and profiles/
+    subfolders are created on first save, but the workspace itself must exist:
+    a typo should not silently become a new empty workspace."""
+    path = Path(text).expanduser().resolve()
+    if not path.is_dir():
+        raise argparse.ArgumentTypeError(f"not a directory: {text}")
+    return path
+
+
+def command(*, port: int, launch: bool, dev: bool,
+            workspace: Path | None = None) -> int:
+    """`workspace` None means the directory `emendo studio` was launched from."""
     from ..studio import bind, serve
+
+    workspace = workspace or Path.cwd()
 
     try:
         sock = bind(port)
@@ -65,4 +80,5 @@ def command(*, port: int, launch: bool, dev: bool) -> int:
 
     # --dev implies --no-launch (ruling): in development the author works at
     # ng serve's URL, and opening this server's page would be noise.
-    return serve(sock, launch = launch and not dev, dev = dev)
+    return serve(sock, workspace = workspace, launch = launch and not dev,
+                 dev = dev)

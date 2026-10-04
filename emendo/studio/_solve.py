@@ -1,0 +1,162 @@
+"""
+Solving the open scenario for the editor: the trajectory and attitude the
+author's keyframes produce, sampled on an even grid.
+
+RENDER MODES (ruling):
+
+    fast      30 Hz, the default — cheap enough to redraw on every edit
+    custom    a requested rate, 30-200 Hz
+    authored  the open profile's output rate, clipped into 30-200 Hz with a
+              warning, plus every detail (ruling)
+
+THE GRID includes both ends and has ceil(duration x frequency) + 1 evenly
+spaced points, so no step is longer than the requested rate allows.
+
+WHAT IS RETURNED is the GENERATOR's output, not ground truth: what the author
+shaped, in the world frame, before any sensor exists.
+
+    t           s
+    position    ENU, m
+    quaternion  BODY -> WORLD, wxyz — what three.js poses a mesh with
+    attitude    [roll, pitch, yaw] in degrees, the order the request uses
+    warnings    always present, usually empty (ruling)
+
+and with render=authored, also:
+
+    velocity, acceleration, jerk    ENU
+    angular_rate                    WORLD frame, deg/s (ruling: matches attitude)
+    magnetic_field                  ENU, uT
+    flags        one integer per sample, a bitmask of violated constraints
+    flag_bits    the legend: constraint name -> bit, from emendo
+    units        every channel's unit, so none is implicit
+
+FLAGS ARE GRID-BOUND: a violation lying entirely between two samples sets no
+flag. GET /api/scenario/report gives emendo's exact intervals and peaks.
+
+QUATERNION SIGNS follow emendo's rule (conventions.Quaternions.SIGN_RULE,
+"continuity": each keeps the sign of its predecessor, the first has a positive
+scalar), so plotted components do not jump between q and -q. emendo applies that
+rule inside GroundTruth, privately and for world->body; this is the same rule
+applied to body->world, which emendo exposes no helper for.
+"""
+
+# Imports
+import math
+import warnings
+
+import numpy as np
+
+from ..constants import conventions, enumerations
+from ..sensors.constraints import ConstraintChecker, Violation
+from ..sensors.generators import Generator
+
+# Implementation
+FAST_FREQUENCY = 30.0                      # Hz
+MIN_FREQUENCY = 30.0                       # Hz, custom
+MAX_FREQUENCY = 200.0                      # Hz, custom (and authored's clamp)
+
+# emendo's two report tiers, in emendo's declared order: a coarse interactive
+# check and the check on the output grid (enumerations.Tiers).
+LIVE, AUTHORITATIVE = enumerations.Tiers.LEVELS
+
+ANGLE_UNIT = "deg"                         # the server's display units: the
+RATE_UNIT = "deg/s"                        #   client never converts (ruling)
+
+UNITS = {
+    "t": conventions.Units.TIME,
+    "position": conventions.Units.POSITION,
+    "attitude": ANGLE_UNIT,
+    "velocity": conventions.Units.VELOCITY,
+    "acceleration": conventions.Units.ACCELERATION,
+    "jerk": conventions.Units.JERK,
+    "angular_rate": RATE_UNIT,
+    "magnetic_field": conventions.Units.MAGNETIC_FIELD,
+}
+
+FLAG_BITS = {violation.name.lower(): int(violation)
+             for violation in Violation.checked()}
+
+# Column i of the authored triple is column EULER_INDEX[i] of scipy's output,
+# which follows the rotation sequence (yaw, pitch, roll).
+EULER_INDEX = [conventions.Angles.SEQUENCE_ORDER.index(axis)
+               for axis in conventions.Angles.AUTHORED_ORDER]
+
+
+def grid(duration: float, frequency: float) -> np.ndarray:
+    count = math.ceil(duration * frequency) + 1
+    return np.linspace(0.0, duration, count)
+
+
+def authored_frequency(profile_rate: float) -> tuple[float, list[str]]:
+    """The profile's output rate, clipped into [MIN, MAX] with a warning."""
+    clipped = min(max(profile_rate, MIN_FREQUENCY), MAX_FREQUENCY)
+    if clipped == profile_rate:
+        return profile_rate, []
+    return clipped, [f"profile output rate {profile_rate:g} Hz is outside "
+                     f"{MIN_FREQUENCY:g}-{MAX_FREQUENCY:g} Hz; rendered at "
+                     f"{clipped:g} Hz"]
+
+
+def tier(render: str) -> str:
+    return AUTHORITATIVE if render == "authored" else LIVE
+
+
+def solve(generator: Generator, render: str, frequency: float,
+          warnings_: list[str] | None = None, limits = None) -> dict:
+    """
+    `limits` is the scenario's Limits; it is needed only for render=authored,
+    whose response carries the per-sample flags.
+    """
+    t = grid(generator.duration, frequency)
+    rotation = generator.rotation(t)
+
+    with warnings.catch_warnings():
+        # At pitch = +-90 deg roll and yaw are not separable; scipy warns and
+        # picks one. The quaternion beside it is exact, so the warning is noise.
+        warnings.filterwarnings("ignore", message = ".*[Gg]imbal lock.*")
+        euler = rotation.as_euler(conventions.Angles.EULER_SEQUENCE,
+                                  degrees = True)[:, EULER_INDEX]
+
+    position = generator.position(t)
+    out = {
+        "render": render,
+        "frequency": frequency,
+        "warnings": list(warnings_ or []),
+        "t": t.tolist(),
+        "position": generator.position(t).tolist(),
+        "position": position.tolist(),
+        "quaternion": _continuous(rotation.as_quat(scalar_first = True)).tolist(),
+        "attitude": euler.tolist(),
+    }
+    if render != "authored":
+        return out
+
+    out.update({
+        "velocity": generator.velocity(t).tolist(),
+        "acceleration": generator.acceleration(t).tolist(),
+        "jerk": generator.jerk(t).tolist(),
+        "angular_rate": np.degrees(generator.angular_rate_world(t)).tolist(),
+        "magnetic_field": generator.magnetic(position).tolist(),
+        "flags": ConstraintChecker(generator, limits).flags(t).tolist(),
+        "flag_bits": FLAG_BITS,
+        "units": UNITS,
+    })
+    return out
+
+
+def report(generator: Generator, limits, render: str, frequency: float) -> dict:
+    """emendo's own constraint report, unchanged, on this render's grid."""
+    checker = ConstraintChecker(generator, limits)
+    flags = checker.flags(grid(generator.duration, frequency))
+    return checker.report(flags, tier(render), frequency).to_dict()
+
+
+def _continuous(q: np.ndarray) -> np.ndarray:
+    """emendo's sign rule: positive scalar at sample 0, then no sign jumps."""
+    q = q.copy()
+    if q[0, 0] < 0:
+        q[0] = -q[0]
+    for i in range(1, len(q)):
+        if np.dot(q[i], q[i - 1]) < 0:
+            q[i] = -q[i]
+    return q

@@ -29,7 +29,7 @@ from ._bare import bare
 
 # Implementation
 LOOPBACK_ORIGIN = re.compile(r"^http://(localhost|127\.0\.0\.1)(:\d{1,5})?$")
-ALLOWED_METHODS = "GET, POST"
+ALLOWED_METHODS = "GET, POST, PUT"
 ALLOWED_HEADERS = "Content-Type"
 
 

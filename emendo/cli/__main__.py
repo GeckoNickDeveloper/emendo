@@ -119,6 +119,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help = "default: %(default)s")
     studio.add_argument("--no-launch", action = "store_true",
                         help = "do not open a browser")
+    studio.add_argument("--workspace", type = _studio.workspace_directory,
+                        default = None,
+                        help = "where scenarios/ and profiles/ live "
+                               "(default: the current directory)")
     studio.add_argument("--dev", action = "store_true",
                         help = "CORS for loopback origins, for ng serve; "
                                "implies --no-launch")
@@ -204,6 +208,7 @@ def _dispatch(arguments) -> int:
             port = arguments.port,
             launch = not arguments.no_launch,
             dev = arguments.dev,
+            workspace = arguments.workspace,
         )
 
     return 2

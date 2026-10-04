@@ -17,10 +17,10 @@ this (ISOLATION).
 """
 
 # Implementation
-def create_app(*, dev: bool = False):
+def create_app(*, workspace, dev: bool = False):
     """The WSGI application. See _app.create_app."""
     from ._app import create_app as _create_app
-    return _create_app(dev = dev)
+    return _create_app(workspace = workspace, dev = dev)
 
 
 def bind(port: int):
@@ -29,10 +29,10 @@ def bind(port: int):
     return _bind(port)
 
 
-def serve(sock, *, launch: bool, dev: bool) -> int:
+def serve(sock, *, workspace, launch: bool, dev: bool) -> int:
     """Serve on a bound socket until interrupted. See _serve.serve."""
     from ._serve import serve as _serve
-    return _serve(sock, launch = launch, dev = dev)
+    return _serve(sock, workspace = workspace, launch = launch, dev = dev)
 
 
 # Export
