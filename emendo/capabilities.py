@@ -378,20 +378,31 @@ class Capabilities:
     # ── Vocabularies ──────────────────────────────────────────────────────────
 
     @staticmethod
-    def noises() -> list:
+    def noises() -> dict:
         """
-        Every registered noise kind, for the kind selector.
+        Every registered noise kind, mapped to the type that describes it.
+
+        A kind string is what profile.json carries; a class name is what
+        describe() takes. Without this map studio would have to encode the
+        convention that "pink" becomes "PinkNoiseConfig" — a naming rule living
+        in a different repository, which is the kind of implicit coupling this
+        module exists to remove.
+
+        THE FIELDS ARE NOT HERE. A selector needs the kinds; the inputs
+        underneath a chosen one come from describe(<class>, <channel>). Keeping
+        them apart avoids a second route to the same descriptors — one that
+        would need its own channel argument to resolve density's bound.
 
         Insertion order, not sorted: silent, then white, then increasingly
         coloured. That is the order an author choosing a process would expect;
-        alphabetical would lead with 'blue'.
-
-        The FIELDS of a chosen kind come from describe("<Kind>NoiseConfig") —
-        a list and a config are different questions, and a selector needs only
-        the former.
+        alphabetical would lead with blue.
         """
         from .sensors.noises import NoiseRegistry
-        return list(NoiseRegistry.kinds())
+
+        return {
+            kind: NoiseRegistry.config_class(kind).__name__
+            for kind in NoiseRegistry.kinds()
+        }
 
     @staticmethod
     def generators() -> dict:

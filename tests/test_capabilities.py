@@ -261,15 +261,42 @@ def test_noises_match_the_registry():
     list, so a seventh kind is covered the moment it is registered — with no
     edit here either.
     """
-    assert Capabilities.noises() == list(NoiseRegistry.kinds())
+    assert list(Capabilities.noises()) == list(NoiseRegistry.kinds())
 
 
-def test_noise_list_is_not_a_noise_config():
+def test_noises_match_the_registry():
     """
-    Two different questions, deliberately two calls. A selector needs the kind
-    strings; the inputs underneath it come from describe("<Kind>NoiseConfig").
+    THE ZERO-EDIT PROPERTY. Compared against the registry rather than a literal
+    list, so a seventh kind is covered the moment it is registered — with no
+    edit here either.
     """
-    assert all(isinstance(kind, str) for kind in Capabilities.noises())
+    assert list(Capabilities.noises()) == list(NoiseRegistry.kinds())
+
+
+def test_noises_map_kinds_to_describable_types():
+    """
+    A kind string is what profile.json carries; a class name is what describe()
+    takes. Without this map studio would encode the convention that "pink"
+    becomes "PinkNoiseConfig" — a naming rule living in another repository.
+
+    The map carries POINTERS, not fields: a selector needs the kinds, and the
+    inputs underneath a chosen one come from describe(<class>, <channel>).
+    """
+    for kind, name in Capabilities.noises().items():
+        assert isinstance(name, str)
+        assert name in DESCRIBED, f"{kind!r} points at undescribed {name!r}"
+
+
+@pytest.mark.parametrize("kind", NoiseRegistry.kinds())
+def test_every_kind_has_a_descriptor(kind):
+    """
+    A kind the selector offers and describe() cannot explain is a dropdown entry
+    that renders nothing. The class name comes from the map, which is the whole
+    point of having it.
+    """
+    name = Capabilities.noises()[kind]
+    expected = set(NoiseRegistry.required_fields(kind))
+    assert set(by_name(Capabilities.describe(name))) == expected
 
 
 @pytest.mark.parametrize("kind", NoiseRegistry.kinds())
