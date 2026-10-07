@@ -35,6 +35,13 @@ def _write(workspace, name, document):
     (folder / f"{name}.json").write_text(json.dumps(document), encoding = "utf-8")
 
 
+def _without_nulls(value):
+    """The API's view minus its null-filled keys: what emendo writes to disk."""
+    if isinstance(value, dict):
+        return {k: _without_nulls(v) for k, v in value.items() if v is not None}
+    return value
+
+
 def _scenario(name):
     document = _templates.scenario()
     document["name"] = name
@@ -161,7 +168,7 @@ def test_save_writes_name_dot_json_and_round_trips(client, workspace):
 
     written = workspace / "scenarios" / f"{_templates.SCENARIO_NAME}.json"
     on_disk = json.loads(written.read_text(encoding = "utf-8"))
-    assert on_disk == client.get("/api/scenario").get_json()["document"]
+    assert on_disk == _without_nulls(client.get("/api/scenario").get_json()["document"])
     ScenarioSerializer.from_dict(on_disk)                 # emendo reads it back
     assert client.get("/api/scenario").get_json()["unsaved"] is False
 

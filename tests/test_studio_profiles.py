@@ -48,6 +48,16 @@ def _write(workspace, name, document):
     (folder / f"{name}.json").write_text(json.dumps(document), encoding = "utf-8")
 
 
+def _without_nulls(value):
+    """The API's view minus its null-filled keys: what emendo writes to disk."""
+    if isinstance(value, dict):
+        return {k: _without_nulls(v) for k, v in value.items() if v is not None}
+    return value
+
+
+UNSET_NOISE = {"density": None, "f_ref": None, "f_low": None, "f_high": None}
+
+
 def _profile(name):
     document = _templates.profile()
     document["name"] = name
@@ -84,7 +94,7 @@ def test_new_is_white_noise_on_every_sensor(opened):
     document = _document(opened)
     for sensor in ("accelerometer", "gyroscope", "magnetometer"):
         noise = document["config"][sensor]["noise"]
-        assert noise == {"kind": "white",
+        assert noise == {**UNSET_NOISE, "kind": "white",
                          "density": _templates.PROFILE_DENSITY[sensor]}
     assert opened.get("/api/profile").get_json()["unsaved"] is True
 
@@ -97,7 +107,7 @@ def test_new_refuses_to_drop_unsaved_work(opened):
 def test_save_then_load_round_trips(opened, workspace):
     assert opened.post("/api/profile/save").status_code == 200
     on_disk = json.loads((workspace / "profiles" / "untitled.json").read_text())
-    assert on_disk == _document(opened)
+    assert on_disk == _without_nulls(_document(opened))
     assert opened.post("/api/profile/load",
                        json = {"name": "untitled"}).status_code == 200
     assert opened.get("/api/profile").get_json()["unsaved"] is False
@@ -161,7 +171,7 @@ def test_only_the_kinds_own_fields_are_kept(opened):
     }
     assert opened.put("/api/profile", json = document).status_code == 200
     assert _document(opened)["config"]["gyroscope"]["noise"] == \
-        {"kind": "white", "density": 2e-4}
+        {**UNSET_NOISE, "kind": "white", "density": 2e-4}
 
 
 def test_switching_to_a_kind_that_takes_more_fields(opened):
@@ -171,7 +181,7 @@ def test_switching_to_a_kind_that_takes_more_fields(opened):
     }
     assert opened.put("/api/profile", json = document).status_code == 200
     assert _document(opened)["config"]["gyroscope"]["noise"] == \
-        {"kind": "pink", "density": 2e-4, "f_ref": 1.0, "f_low": 0.01}
+        {**UNSET_NOISE, "kind": "pink", "density": 2e-4, "f_ref": 1.0, "f_low": 0.01}
 
 
 def test_null_and_absent_both_mean_unset(opened):
@@ -180,7 +190,7 @@ def test_null_and_absent_both_mean_unset(opened):
     opened.put("/api/profile", json = document)
     document["config"]["accelerometer"]["saturation"] = None
     opened.put("/api/profile", json = document)
-    assert "saturation" not in _document(opened)["config"]["accelerometer"]
+    assert _document(opened)["config"]["accelerometer"]["saturation"] is None
 
 
 @pytest.mark.parametrize("break_it", [
@@ -226,3 +236,22 @@ def test_put_with_nothing_open_is_409(client):
 ])
 def test_wrong_methods_on_profile_endpoints_are_418(client, method, path):
     assert client.open(path, method = method).status_code == 418
+    
+
+def test_the_document_shows_every_optional_and_every_noise_field(opened):
+    """Ruling: the API fills every optional key, null when unset, so the client
+    can display every field; the file still omits them."""
+    config = _document(opened)["config"]
+    for sensor in ("accelerometer", "gyroscope"):
+        assert {"saturation", "quantisation_bits", "quantisation_full_scale",
+                "bias"} <= set(config[sensor])
+    assert {"hard_iron", "soft_iron"} <= set(config["magnetometer"])
+    for sensor in ("accelerometer", "gyroscope", "magnetometer"):
+        assert set(config[sensor]["noise"]) == {"kind", *UNSET_NOISE}
+
+
+def test_a_profile_whose_name_cannot_be_saved_still_displays(client, workspace):
+    """The view only adds missing keys; it validates nothing."""
+    _write(workspace, "odd", _profile("has space"))
+    assert client.post("/api/profile/load", json = {"name": "odd"}).status_code == 200
+    assert _document(client)["name"] == "has space"

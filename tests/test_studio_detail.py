@@ -50,10 +50,12 @@ def _moving(client, max_velocity = None):
     document = client.get("/api/scenario").get_json()["document"]
     authored = document["config"]["authored"]
     keyframes = {
-        "position": [{"t": t, "values": [30.0 * i, 0.0, 0.0]}
-                     for i, t in enumerate(authored["position"]["t"])],
-        "attitude": [{"t": t, "values": [0.0, 0.0, 20.0 * i]}
-                     for i, t in enumerate(authored["attitude"]["t"])],
+        "position": {"t": authored["position"]["t"],
+                     "values": [[30.0 * i, 0.0, 0.0]
+                                for i in range(len(authored["position"]["t"]))]},
+        "attitude": {"t": authored["attitude"]["t"],
+                     "values": [[0.0, 0.0, 20.0 * i]
+                                for i in range(len(authored["attitude"]["t"]))]},
     }
     assert client.put("/api/scenario/keyframes", json = keyframes).status_code == 200
     if max_velocity is not None:
@@ -148,9 +150,7 @@ def test_speed_flags_mark_exactly_the_samples_over_the_limit(both):
 def test_authored_works_on_edits_too(both):
     document = both.get("/api/scenario").get_json()["document"]
     authored = document["config"]["authored"]
-    keyframes = {name: [{"t": t, "values": v} for t, v in
-                        zip(authored[name]["t"], authored[name]["values"])]
-                 for name in ("position", "attitude")}
+    keyframes = {name: authored[name] for name in ("position", "attitude")}
     response = both.put("/api/scenario/keyframes?render=authored", json = keyframes)
     assert response.status_code == 200
     assert "flags" in response.get_json()["solve"]

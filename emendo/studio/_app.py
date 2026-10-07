@@ -76,6 +76,7 @@ from ._errors import ErrorCode, error_response
 from ._files import Workspace, is_file_name_safe
 from ._solve import FAST_FREQUENCY, authored_frequency, report, solve
 from ._store import PROFILE, SCENARIO, Slot, Store
+from ._view import profile as _profile_view, scenario as _scenario_view
 
 # Implementation
 API_PREFIX = "/api/"
@@ -166,10 +167,21 @@ def _body(model: type[BaseModel]):
     return model.model_validate(request.get_json(silent = True) or {})
 
 
-def _document(slot: Slot) -> dict | None:
+def _file_form(slot: Slot) -> dict | None:
+    """The open document as emendo writes it: what editing, solving and saving
+    work on."""
     if slot.document is None:
         return None
     return slot.kind.serializer.to_dict(slot.document)
+
+
+def _view(slot: Slot) -> dict | None:
+    """The open document as the API shows it: every optional key present, null
+    when unset (ruling; see _view.py)."""
+    data = _file_form(slot)
+    if data is None:
+        return None
+    return (_scenario_view if slot.kind is SCENARIO else _profile_view)(data)
 
 
 def _files():
@@ -242,7 +254,7 @@ def _scenario_get():
     store = _store()
     with store.lock:
         slot = store.slots[SCENARIO.name]
-        return jsonify(document = _document(slot), unsaved = slot.unsaved)
+        return jsonify(document = _view(slot), unsaved = slot.unsaved)
 
 
 def _scenario_new():
@@ -255,7 +267,7 @@ def _scenario_new():
         scenario, generator = _build_scenario(_templates.scenario(), "<new>")
         solved = _solved(store, query, scenario, generator)
         slot.document, slot.path, slot.unsaved = scenario, None, True
-        return jsonify(document = _document(slot), solve = solved)
+        return jsonify(document = _view(slot), solve = solved)
 
 
 def _scenario_load():
@@ -277,7 +289,7 @@ def _scenario_load():
             data, f"{SCENARIO.folder}/{path.name}")
         solved = _solved(store, query, scenario, generator)
         slot.document, slot.path, slot.unsaved = scenario, path, False
-        return jsonify(document = _document(slot), solve = solved)
+        return jsonify(document = _file_form(slot), solve = solved)
 
 
 def _edit_scenario(change) -> object:
@@ -291,7 +303,7 @@ def _edit_scenario(change) -> object:
     with store.lock:
         slot = store.slots[SCENARIO.name]
         _require_open(slot)
-        data = _document(slot)
+        data = _view(slot)
         change(data)
         scenario, generator = _build_scenario(data, "<edit>")
         solved = _solved(store, query, scenario, generator)
@@ -305,9 +317,7 @@ def _scenario_keyframes():
     def change(data: dict) -> None:
         authored = data["config"]["authored"]
         for name in ("position", "attitude"):
-            keyframes = getattr(body, name)
-            authored[name] = {"t": [k.t for k in keyframes],
-                              "values": [list(k.values) for k in keyframes]}
+            authored[name] = getattr(body, name).model_dump(mode = "json")
 
     return _edit_scenario(change)
 
@@ -339,7 +349,7 @@ def _scenario_solve():
     with store.lock:
         slot = store.slots[SCENARIO.name]
         _require_open(slot)
-        scenario, generator = _build_scenario(_document(slot), "<open>")
+        scenario, generator = _build_scenario(_file_form(slot), "<open>")
         return jsonify(_solved(store, query, scenario, generator))
 
 
@@ -354,7 +364,7 @@ def _scenario_report():
     with store.lock:
         slot = store.slots[SCENARIO.name]
         _require_open(slot)
-        scenario, generator = _build_scenario(_document(slot), "<open>")
+        scenario, generator = _build_scenario(_file_form(slot), "<open>")
         render, frequency, _ = _resolve(store, query)
         return jsonify(report(generator, scenario.limits, render, frequency))
 
@@ -398,7 +408,7 @@ def _profile_get():
     store = _store()
     with store.lock:
         slot = store.slots[PROFILE.name]
-        return jsonify(document = _document(slot), unsaved = slot.unsaved)
+        return jsonify(document = _view(slot), unsaved = slot.unsaved)
 
 
 def _profile_new():
@@ -409,7 +419,7 @@ def _profile_new():
         _refuse_unsaved(slot, body.discard)
         profile = _build_profile(_templates.profile(), "<new>")
         slot.document, slot.path, slot.unsaved = profile, None, True
-        return jsonify(document = _document(slot))
+        return jsonify(document = _view(slot))
 
 
 def _profile_load():
@@ -428,7 +438,7 @@ def _profile_load():
         _refuse_unsaved(slot, body.discard)
         profile = _build_profile(data, f"{PROFILE.folder}/{path.name}")
         slot.document, slot.path, slot.unsaved = profile, path, False
-        return jsonify(document = _document(slot))
+        return jsonify(document = _view(slot))
 
 
 def _profile_put():
@@ -475,7 +485,7 @@ def _save(store: Store, slot: Slot, overwrite: bool):
     if target.exists() and target != slot.path and not overwrite:
         return error_response(ErrorCode.FILE_EXISTS,
                               detail = f"{slot.kind.folder}/{target.name}")
-    store.workspace.write(target, _document(slot))
+    store.workspace.write(target, _file_form(slot))
     slot.path, slot.unsaved = target, False
     return jsonify(name = name, unsaved = False)
 

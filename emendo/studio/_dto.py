@@ -41,19 +41,33 @@ class SaveIn(_Body):
 Triple = tuple[float, float, float]
 
 
-class KeyframeIn(_Body):
-    """One keyframe. A time is tied to its value structurally, so a mismatched
-    count cannot be expressed. Attitude values are [roll, pitch, yaw] in
-    degrees, emendo's authored order (conventions.Angles.AUTHORED_ORDER)."""
-    t: float
-    values: Triple
+class TimelineIn(_Body):
+    """
+    One timeline in COLUMNS, the same shape documents carry (ruling): one `t`
+    array and one `values` array of triples. Attitude values are
+    [roll, pitch, yaw] in degrees, emendo's authored order
+    (conventions.Angles.AUTHORED_ORDER).
+
+    Columns can express a time without a value; equal lengths are therefore
+    checked here, as structure. Everything about the times themselves —
+    increasing, starting at zero, enough of them — is emendo's (422).
+    """
+    t: list[float]
+    values: list[Triple]
+
+    @model_validator(mode = "after")
+    def _paired(self):
+        if len(self.t) != len(self.values):
+            raise ValueError(f"t has {len(self.t)} entries but values has "
+                             f"{len(self.values)}")
+        return self
 
 
 class KeyframesIn(_Body):
     """Both timelines at once: they must end together, so changing the duration
     is one atomic edit rather than an invalid intermediate state."""
-    position: list[KeyframeIn]
-    attitude: list[KeyframeIn]
+    position: TimelineIn
+    attitude: TimelineIn
 
 
 class EndpointsIn(_Body):

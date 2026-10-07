@@ -17,7 +17,12 @@ shaped, in the world frame, before any sensor exists.
 
     t           s
     position    ENU, m
-    quaternion  BODY -> WORLD, wxyz — what three.js poses a mesh with
+    quaternion_body_to_world
+                wxyz — what three.js poses a mesh with. The DIRECTION IS IN THE
+                NAME on purpose: emendo's own convention, which capabilities
+                reports, is world -> body, and this channel is its inverse
+                (ruling). A bare `quaternion` read with that convention would be
+                a silently inverted attitude.
     attitude    [roll, pitch, yaw] in degrees, the order the request uses
     warnings    always present, usually empty (ruling)
 
@@ -123,9 +128,9 @@ def solve(generator: Generator, render: str, frequency: float,
         "frequency": frequency,
         "warnings": list(warnings_ or []),
         "t": t.tolist(),
-        "position": generator.position(t).tolist(),
         "position": position.tolist(),
-        "quaternion": _continuous(rotation.as_quat(scalar_first = True)).tolist(),
+        "quaternion_body_to_world":
+            _continuous(rotation.as_quat(scalar_first = True)).tolist(),
         "attitude": euler.tolist(),
     }
     if render != "authored":
