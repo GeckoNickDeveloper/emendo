@@ -8,6 +8,11 @@ emendo, and the two would drift. A structural failure is a 400
 
 extra = "forbid": an unknown key is a malformed request, not something to
 ignore — a misspelt `overwite` would otherwise silently do nothing.
+
+THE NAMES ARE PURE (ruling): a model is named for what it is — Timelines,
+Limits, Profile — and every call site reaches it through the module, as
+`dto.Limits`. A name emendo also uses (Profile) therefore cannot be mistaken
+for emendo's.
 """
 
 # Imports
@@ -19,31 +24,31 @@ from ._files import NAME_PATTERN
 from ._solve import MAX_FREQUENCY, MIN_FREQUENCY
 
 # Implementation
+Triple = tuple[float, float, float]
+
+
 class _Body(BaseModel):
     model_config = ConfigDict(extra = "forbid")
 
 
-class NewIn(_Body):
+# ── The lifecycle flags ───────────────────────────────────────────────────────
+
+class Discard(_Body):
+    """`load` and `new`: the flag that lets them drop unsaved work. One model,
+    not two identical ones — the body is the flag (api v2 §6.1)."""
     discard: bool = False
 
 
-class LoadIn(_Body):
-    name: str = Field(pattern = NAME_PATTERN)
-    discard: bool = False
-
-
-class SaveIn(_Body):
+class Overwrite(_Body):
+    """`save`: the flag that lets it write over another document's file."""
     overwrite: bool = False
-    
-
-# ── Editing (step 2) ──────────────────────────────────────────────────────────
-
-Triple = tuple[float, float, float]
 
 
-class TimelineIn(_Body):
+# ── Scenario edits (api v2 §6.1) ──────────────────────────────────────────────
+
+class Timeline(_Body):
     """
-    One timeline in COLUMNS, the same shape documents carry (ruling): one `t`
+    One timeline in COLUMNS, the same shape documents carry (api v2 §7): one `t`
     array and one `values` array of triples. Attitude values are
     [roll, pitch, yaw] in degrees, emendo's authored order
     (conventions.Angles.AUTHORED_ORDER).
@@ -63,29 +68,44 @@ class TimelineIn(_Body):
         return self
 
 
-class KeyframesIn(_Body):
+class Timelines(_Body):
     """Both timelines at once: they must end together, so changing the duration
     is one atomic edit rather than an invalid intermediate state."""
-    position: TimelineIn
-    attitude: TimelineIn
+    position: Timeline
+    attitude: Timeline
 
 
-class EndpointsIn(_Body):
+class Endpoints(_Body):
     start: str
     end: str
 
 
-class ZoneIn(_Body):
+class Generators(_Body):
+    """
+    How the authored keyframes become a trajectory.
+
+    `attitude` here is the attitude GENERATOR, not the attitude timeline: the
+    document carries both under that word, in different places (api v2 §7.1).
+    """
+    kinematic: str
+    attitude: str
+    magnetic: str
+    spline_order: int
+    endpoint_conditions: Endpoints
+
+
+class Zone(_Body):
     x: tuple[float, float]
     y: tuple[float, float]
     z: tuple[float, float]
 
 
-class LimitsIn(_Body):
+class Limits(_Body):
     """
-    COMPLETE, like the rest of the settings (ruling): every threshold is sent,
-    and null means "no limit". An omitted key would be ambiguous between
-    "unchanged" and "cleared"; a required, nullable one is not.
+    COMPLETE (api v2 §6.1): every threshold is sent, and null means "no limit".
+    An omitted key would be ambiguous between "unchanged" and "cleared"; a
+    required, nullable one is not. The `limits` section of a returned document
+    can be sent back unchanged.
     """
     enforce: str
     max_velocity: float | None
@@ -93,28 +113,27 @@ class LimitsIn(_Body):
     max_lateral_acceleration: float | None
     max_jerk: float | None
     max_angular_rate: float | None
-    zone: ZoneIn | None
+    zone: Zone | None
 
 
-class SettingsIn(_Body):
-    """Everything in a scenario that is not a keyframe. All required (ruling)."""
+class Location(_Body):
+    """Where and when: what gravity and the magnetic field are computed from."""
+    anchor: Triple                          # lat deg, lon deg, alt m
+    date: float                             # decimal year
+
+
+class Metadata(_Body):
+    """`name` is the file name the document will be saved under, so the
+    file-name rule decides it here, as structure (api v2 §6.1)."""
     name: str = Field(pattern = NAME_PATTERN)
     description: str
     version: str
     derived_from: str
-    anchor: Triple                          # lat deg, lon deg, alt m
-    date: float                             # decimal year
-    kinematic: str
-    attitude: str
-    magnetic: str
-    spline_order: int
-    endpoint_conditions: EndpointsIn
-    limits: LimitsIn
 
 
-class RenderQuery(_Body):
+class Render(_Body):
     """
-    ?render=fast | ?render=custom&freq=X | ?render=authored (ruling).
+    ?render=fast | ?render=custom&freq=X | ?render=authored (api v2 §8.1).
 
     `freq` belongs to `custom` alone: with any other mode it is a malformed
     request, not something to ignore.
@@ -130,19 +149,21 @@ class RenderQuery(_Body):
         if self.render != "custom" and self.freq is not None:
             raise ValueError("freq is only accepted with render=custom")
         return self
-    
 
-# ── Profiles (step 4) ─────────────────────────────────────────────────────────
+
+# ── Profiles (api v2 §7.2) ────────────────────────────────────────────────────
 #
-# The profile DTO accepts exactly what GET /api/profile returns, so a document
-# fetched and sent back unchanged always round-trips. emendo's files OMIT unset
-# optionals; here an optional may be absent or null, and both mean "unset".
+# The profile DTO accepts exactly what GET /api/profile/active returns, so a
+# document fetched and sent back unchanged always round-trips. emendo's files
+# OMIT unset optionals; here an optional may be absent or null, and both mean
+# "unset".
 
-class NoiseIn(_Body):
+class Noise(_Body):
     """
     `kind` plus EVERY noise field any kind takes, each optional (ruling). The
     editor keeps them all while the author switches kinds; the server keeps only
-    the chosen kind's own before emendo sees the block (_app._profile_data).
+    the chosen kind's own before emendo sees the block
+    (_api_profile.file_form).
 
     These four names are a second copy of names emendo owns. A test asserts
     they equal the union of NoiseRegistry's fields, so a new field name fails
@@ -155,42 +176,42 @@ class NoiseIn(_Body):
     f_high: float | None = None
 
 
-class SamplingIn(_Body):
+class Sampling(_Body):
     frequency: float
     oversampling: int
     aliasing: bool
     filter_order: int
 
 
-class _SensorIn(_Body):
-    noise: NoiseIn
+class _Sensor(_Body):
+    noise: Noise
     decimation: int
     saturation: float | None = None
     quantisation_bits: int | None = None
     quantisation_full_scale: float | None = None
 
 
-class InertialSensorIn(_SensorIn):
+class InertialSensor(_Sensor):
     """Accelerometer and gyroscope."""
     bias: Triple | None = None
 
 
-class MagnetometerIn(_SensorIn):
+class Magnetometer(_Sensor):
     hard_iron: Triple | None = None
     soft_iron: tuple[Triple, Triple, Triple] | None = None
 
 
-class ProfileConfigIn(_Body):
-    sampling: SamplingIn
-    accelerometer: InertialSensorIn
-    gyroscope: InertialSensorIn
-    magnetometer: MagnetometerIn
+class ProfileConfig(_Body):
+    sampling: Sampling
+    accelerometer: InertialSensor
+    gyroscope: InertialSensor
+    magnetometer: Magnetometer
 
 
-class ProfileIn(_Body):
-    """A whole profile document (ruling: whole-document PUT, typed)."""
+class Profile(_Body):
+    """A whole profile document (api v2 §5: whole-document PUT, typed)."""
     schema_version: int
     name: str = Field(pattern = NAME_PATTERN)
     description: str
     version: str
-    config: ProfileConfigIn
+    config: ProfileConfig

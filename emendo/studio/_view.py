@@ -7,7 +7,7 @@ emendo's files OMIT an optional that is unset. The API shows EVERY key instead,
 noise field, since the editor offers all of them whichever kind is chosen.
 
 THE KEY LIST IS THE DTOs'. Each optional key the API shows is a field of the
-model that accepts it back (LimitsIn, ProfileIn), so a document received and
+model that accepts it back (dto.Limits, dto.Profile), so a document received and
 sent back round-trips, and there is no second list to drift.
 
 Nothing is validated here: a view must render even a document whose name could
@@ -23,19 +23,19 @@ import typing
 
 from pydantic import BaseModel
 
-from ._dto import LimitsIn, ProfileIn
+from . import _dto as dto
 
 # Implementation
 def scenario(data: dict) -> dict:
     """Every limit present, null when unset."""
     view = dict(data)
-    view["limits"] = _fill(data.get("limits", {}), LimitsIn)
+    view["limits"] = _fill(data.get("limits", {}), dto.Limits)
     return view
 
 
 def profile(data: dict) -> dict:
     """Every optional and every noise field present, null when unset."""
-    return _fill(data, ProfileIn)
+    return _fill(data, dto.Profile)
 
 
 def _fill(data: dict, model: type[BaseModel]) -> dict:
@@ -51,7 +51,7 @@ def _fill(data: dict, model: type[BaseModel]) -> dict:
 
 
 def _submodel(annotation) -> type[BaseModel] | None:
-    """The BaseModel inside an annotation such as `ZoneIn | None`, if any."""
+    """The BaseModel inside an annotation such as `Zone | None`, if any."""
     candidates = typing.get_args(annotation) \
         if isinstance(annotation, types.UnionType) else (annotation,)
     for candidate in candidates:

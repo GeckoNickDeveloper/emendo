@@ -11,10 +11,10 @@ THE REGISTRY IS THE ONLY PLACE a code, its status and its message are written
 The messages are provisional wording: improving one is an edit here and
 nowhere else.
 
-Statuses: 400 the request's structure is wrong; 404 no such document; 409 the
-request conflicts with the server's state (unsaved work, an existing file,
-nothing open); 418 no such endpoint; 422 emendo rejected the document; 500 a
-bug.
+Statuses: 400 the request's structure is wrong; 403 the request would remove
+the active document's own file; 404 no such document; 409 the request conflicts
+with the server's state (unsaved work, an existing file, nothing active); 418 no
+such endpoint; 422 emendo rejected the document; 500 a bug.
 """
 
 # Imports
@@ -25,6 +25,7 @@ class ErrorCode:
     """The wire codes. Their strings are part of the studio/server contract."""
 
     MALFORMED_REQUEST = "malformed_request"
+    DOCUMENT_ACTIVE = "document_active"
     UNKNOWN_DOCUMENT = "unknown_document"
     NO_DOCUMENT = "no_document"
     UNSAVED_CHANGES = "unsaved_changes"
@@ -36,10 +37,13 @@ class ErrorCode:
 
 ERRORS: dict[str, tuple[int, str]] = {
     ErrorCode.MALFORMED_REQUEST: (400, "The request is malformed."),
+    ErrorCode.DOCUMENT_ACTIVE:   (403, "That file belongs to the active "
+                                       "document and cannot be deleted."),
     ErrorCode.UNKNOWN_DOCUMENT:  (404, "No document with that name in the "
                                        "workspace."),
-    ErrorCode.NO_DOCUMENT:       (409, "No document is open."),
-    ErrorCode.UNSAVED_CHANGES:   (409, "The open document has unsaved changes. "
+    ErrorCode.NO_DOCUMENT:       (409, "No document is active."),
+    ErrorCode.UNSAVED_CHANGES:   (409, "The active document has unsaved "
+                                       "changes. "
                                        "Save it, or repeat with discard."),
     ErrorCode.FILE_EXISTS:       (409, "Another file already has this name. "
                                        "Rename the document, or repeat with "

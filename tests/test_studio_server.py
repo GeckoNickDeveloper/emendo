@@ -152,7 +152,7 @@ def test_unhandled_exception_is_500_with_type_and_message(client, monkeypatch,
 def test_error_registry_statuses():
     """One code per meaning; 409 has three, each a different conflict."""
     assert sorted(status for status, _ in ERRORS.values()) == \
-        [400, 404, 409, 409, 409, 418, 422, 500]
+        [400, 403, 404, 409, 409, 409, 418, 422, 500]
 
 
 # ─── --dev CORS (studio §3.5) ──────────────────────────────────────────────────

@@ -1,6 +1,9 @@
 # studio §16.6 — the Angular bundle is copied in, not committed (yet)
 emendo/studio/client/
 
+# Remove .impl
+.impl
+
 # ---> Python
 # Byte-compiled / optimized / DLL files
 __pycache__/
