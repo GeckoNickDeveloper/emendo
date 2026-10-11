@@ -190,7 +190,7 @@ def test_dev_preflight_is_204(dev_client):
     assert response.status_code == 204
     assert response.content_type == BARE_CONTENT_TYPE
     assert response.headers["Access-Control-Allow-Origin"] == LOOPBACK
-    assert response.headers["Access-Control-Allow-Methods"] == "GET, POST, PUT"
+    assert response.headers["Access-Control-Allow-Methods"] == "GET, POST, PUT, DELETE"
     assert response.headers["Access-Control-Allow-Headers"] == "Content-Type"
 
 
