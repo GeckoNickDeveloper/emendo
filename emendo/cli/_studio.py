@@ -12,11 +12,17 @@ THE FRAMEWORK IS NEVER IMPORTED HERE. cli/__main__.py imports this module at
 load time with every other command, and emendo.studio exports only thin
 functions (see its docstring), so `emendo truth` never needs Flask.
 
-TWO START-UP FAILURES, both exit status 2, matching main()'s convention for
-errors that stop a command before it runs: the `studio` extra missing, and the
-port unavailable. Both can only come from bind(), which is the first call to
-touch the server package, so the handlers wrap that call alone and a failure
-while serving is never mislabelled as either.
+THREE START-UP FAILURES, all exit status 2, matching main()'s convention for
+errors that stop a command before it runs: the `studio` extra missing, the port
+unavailable, and the workspace impossible to create. The first two can only
+come from bind(), which is the first call to touch the server package, so the
+handlers wrap that call alone and a failure while serving is never mislabelled
+as either.
+
+THE WORKSPACE IS CREATED IF IT IS NOT THERE, missing parents included (ruling,
+reversing the earlier "a typo must not silently become a new workspace"). It is
+created AFTER bind(), so a port that is already in use does not leave an empty
+directory behind.
 """
 
 # Imports
@@ -45,11 +51,11 @@ def port_number(text: str) -> int:
 
 
 def workspace_directory(text: str) -> Path:
-    """argparse type: an existing directory. Its scenarios/ and profiles/
-    subfolders are created on first save, but the workspace itself must exist:
-    a typo should not silently become a new empty workspace."""
+    """argparse type: a directory, created later if it is not there. What is
+    refused here is a path that exists and is NOT a directory — a file cannot
+    become a workspace however the command is run."""
     path = Path(text).expanduser().resolve()
-    if not path.is_dir():
+    if path.exists() and not path.is_dir():
         raise argparse.ArgumentTypeError(f"not a directory: {text}")
     return path
 
@@ -80,5 +86,12 @@ def command(*, port: int, launch: bool, dev: bool,
 
     # --dev implies --no-launch (ruling): in development the author works at
     # ng serve's URL, and opening this server's page would be noise.
+    try:
+        workspace.mkdir(exist_ok = True, parents = True)
+    except OSError as error:
+        print(f"error: cannot create the workspace {workspace}: "
+              f"{error.strerror}", file = sys.stderr)
+        return 2
+    
     return serve(sock, workspace = workspace, launch = launch and not dev,
                  dev = dev)
