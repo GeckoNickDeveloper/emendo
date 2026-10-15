@@ -21,14 +21,21 @@ import order — and §4.10 has a frontend generating its dropdown from that.
 # Imports
 from ._estimator import Estimator
 
+from emendo.ahrs.estimators import Complementary, Madgwick, ExtendedKalman, Mahony
+
+
 # Implementation
 class EstimatorRegistry:
     """Name -> implementation class. All static: no state, only a map."""
 
     _map: dict[str, type[Estimator]] = {
-        # Populated when concrete estimators are written. Each entry pairs a
-        # CLI-visible name with the class that implements it; the name is what
-        # appears in a report (§10.4) alongside the instance's version.
+        # Each entry pairs a CLI-visible name with the class that implements
+        # it; the name is what appears in a report (§10.4) alongside the
+        # instance's version. Written simplest-first.
+        "complementary": Complementary,
+        "madgwick": Madgwick,
+        "ekf": ExtendedKalman,
+        "mahony": Mahony,
     }
 
     @staticmethod

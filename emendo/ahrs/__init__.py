@@ -17,8 +17,12 @@ The boundary is plain arrays. No emendo type crosses it in either direction.
 from . import estimators
 ## Abstract
 from ._estimator import Estimator
+from ._configured import ConfiguredEstimator
 ## Registry
 from ._registry import EstimatorRegistry
+## Shared
+from ._quaternions import conjugate, from_matrix, to_matrix, to_rpy, from_rpy, product
+from ._seed import seed_attitude
 
 # Export
 __all__ = [
@@ -28,7 +32,18 @@ __all__ = [
     # Classes
     ## Abstract
     'Estimator',
+    'ConfiguredEstimator',
 
     ## Registry
     'EstimatorRegistry',
+
+    ## Shared
+    'conjugate',
+    'from_matrix',
+    'to_matrix',
+    'to_rpy',
+    'from_rpy',
+    'product',
+    
+    'seed_attitude',
 ]
