@@ -86,7 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     evaluate.add_argument("run", type = Path)
     evaluate.add_argument("-E", "--estimator", action = "append", required = True,
-                          dest = "estimators")
+                          dest = "estimators", type = _evaluate.estimator_name)
     evaluate.add_argument("--dynamic-threshold", type = float, default = 1.0,
                           metavar = "M_S2",
                           help = "m/s^2 above which a sample counts as dynamic; "
@@ -100,7 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
     whole.add_argument("-S", "--scenario", type = Path, required = True)
     whole.add_argument("-I", "--profile", type = Path, required = True)
     whole.add_argument("-E", "--estimator", action = "append", required = True,
-                       dest = "estimators")
+                       dest = "estimators", type = _evaluate.estimator_name)
     whole.add_argument("--seed", type = int, default = 0)
     whole.add_argument("--dynamic-threshold", type = float, default = 1.0)
     whole.add_argument("--out", type = Path, required = True)
@@ -191,12 +191,21 @@ def _dispatch(arguments) -> int:
             arguments.out,
             seed = arguments.seed,
         )
-        report = _evaluate.command(
-            written, arguments.estimators,
-            dynamic_threshold = arguments.dynamic_threshold,
-        )
-        print(_report.summarize(report))
-        print(_report.write(report, arguments.out))
+        
+        try:
+            report = _evaluate.command(
+                written, arguments.estimators,
+                dynamic_threshold = arguments.dynamic_threshold,
+            )
+            print(_report.summarize(report))
+            print(_report.write(report, arguments.out))
+        except BaseException:
+            # A FAILED run leaves nothing behind (ruling) — unless --keep-run,
+            # where the .zip is the half that DID succeed and is what one
+            # reaches for to find out why the other half did not.
+            if not arguments.keep_run:
+                written.unlink(missing_ok = True)
+            raise
 
         if not arguments.keep_run:
             written.unlink()

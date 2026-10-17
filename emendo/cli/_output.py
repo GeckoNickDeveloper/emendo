@@ -247,6 +247,9 @@ def metadata(*, scenario, profile, truth, report, seed: int,
         "gravity_magnitude": truth.gravity_magnitude,
         "anchor": list(scenario.config.authored.anchor),
         "date": scenario.config.authored.date,
+        # ENU uT at the anchor: what `evaluate` hands each estimator as its
+        # magnetic_ref, since it may not compute it (§1.3).
+        "magnetic_reference": [float(v) for v in truth.magnetic_reference],
         "magnetic_blackout_zone": truth.in_blackout_zone,
         "magnetic_caution_zone": truth.in_caution_zone,
 

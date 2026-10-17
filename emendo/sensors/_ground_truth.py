@@ -120,6 +120,25 @@ class GroundTruth:
         return self.gravity.magnitude
 
     @property
+    def magnetic_reference(self) -> np.ndarray:
+        """
+        The local magnetic field at the anchor: (3,) ENU, microtesla.
+
+        What an estimator is told about the field before it sees a sample
+        (ConfiguredEstimator's `magnetic_ref`). Published in output metadata
+        (§4.8) so `evaluate` can configure its filters without importing
+        sensors/ (§1.3): the field is a property of WHERE the scenario is, the
+        run artifact is the only thing the evaluating half receives, and the
+        arrays alone cannot carry it.
+
+        Read through the generator's own `magnetic(position)` at the origin —
+        the anchor, in the ENU frame positions are expressed in — so a
+        position-varying generator answers it the same way, with no second
+        evaluation of the field model here.
+        """
+        return self.generator.magnetic(np.zeros((1, 3)))[0]
+
+    @property
     def in_blackout_zone(self) -> bool:
         """
         Anchor lies where horizontal field intensity is too weak for magnetic

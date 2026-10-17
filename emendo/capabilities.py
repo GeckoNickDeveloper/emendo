@@ -52,8 +52,10 @@ has no use for it. Dropping it also means this module never loads ahrs/.
 """
 
 # Imports
+import re
 import typing
 from dataclasses import MISSING, fields
+from importlib import metadata
 
 # Implementation
 #: The closed widget vocabulary. studio's switch over `type` is exhaustive
@@ -63,6 +65,18 @@ from dataclasses import MISSING, fields
 #: a 3x3 grid is wanted.
 TYPES = ("float", "int", "bool", "string", "enum", "vector", "matrix",
          "timeline", "ref")
+
+
+
+# A requirement gated on an extra: `flask>=3.1; extra == "studio"`.
+_EXTRA_MARKER = re.compile(r";.*\bextra\s*==")
+
+# The distribution name at the head of a PEP 508 requirement string.
+_REQUIREMENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def _requirement_name(requirement: str) -> str:
+    return _REQUIREMENT_NAME.match(requirement).group(0)
 
 
 class Capabilities:
@@ -687,6 +701,30 @@ class Capabilities:
             schema.SchemaKeys.PROFILE: schema.Schema.PROFILE_CURRENT,
             schema.SchemaKeys.OUTPUT: schema.Schema.OUTPUT_CURRENT,
         }
+        
+    
+    @staticmethod
+    def library_versions() -> dict:
+        """
+        The installed versions of every core dependency, then emendo's own
+        (§4.10, §13.5). Every output records them: numpy may change Generator
+        bit-streams between feature releases and scipy its spline internals, so
+        "same seed" means "same noise" only alongside these.
+
+        DERIVED, NOT LISTED (§4.10's binding rule). The names are read from the
+        installed distribution's own requirements — what pyproject.toml
+        declares — so a dependency added there appears here without a second
+        edit. Requirements gated on an extra (studio, dev, docs) are left out:
+        none of them can change a run's numbers. A core requirement with some
+        other marker (a Python version) stays in.
+
+        NOT in describe_all(). /api/capabilities is frozen (ruling), and adding a
+        key there would change its shape; studio has no use for it yet.
+        """
+        requirements = metadata.requires("emendo") or ()
+        names = [_requirement_name(requirement) for requirement in requirements
+                 if not _EXTRA_MARKER.search(requirement)]
+        return {name: metadata.version(name) for name in (*names, "emendo")}
 
     # ── Everything ────────────────────────────────────────────────────────────
 

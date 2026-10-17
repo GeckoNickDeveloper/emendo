@@ -19,6 +19,7 @@ unrelated to filtering.
 """
 
 # Imports
+import argparse
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +30,40 @@ from ..errors import ConfigurationError
 from . import _output
 
 # Implementation
+def estimator_name(text: str) -> str:
+    """
+    argparse type for -E: a registered estimator name.
+
+    A CLI ERROR, NOT emendo's (ruling). The registry's KeyError is right for a
+    library caller who passed a bad name in code; at the command line the same
+    mistake is a mistyped argument, and argparse is what reports those — exit
+    2, the usage line, and the registered names, before a run is read or a
+    filter built.
+    """
+    names = EstimatorRegistry.names()
+    if text not in names:
+        raise argparse.ArgumentTypeError(
+            f"unknown estimator {text!r} (registered: {', '.join(names)})")
+    return text
+
+
+def magnetic_reference(run: Path, metadata: dict) -> np.ndarray:
+    """
+    The local field every estimator is configured with: (3,) ENU, uT.
+
+    READ FROM THE RUN, NEVER COMPUTED (§1.3). Computing it needs the magnetic
+    model, which lives on the generating side; `generate` publishes it in the
+    metadata instead, beside the anchor and date it was evaluated for. A file
+    without it was not written by this emendo, and is refused by name rather
+    than with a KeyError.
+    """
+    if "magnetic_reference" not in metadata:
+        raise ConfigurationError(
+            f"{run}: no magnetic_reference in its metadata, so no estimator can "
+            f"be configured. Regenerate it with `emendo generate`."
+        )
+    return np.asarray(metadata["magnetic_reference"], dtype = float)
+
 def align(arrays: dict) -> tuple:
     """
     Put the three channels and the reference on one grid.
@@ -94,10 +129,11 @@ def command(run: Path, estimators: list[str],
         )
 
     t, accel, gyro, mag, quat_ref, acceleration = align(arrays)
+    magnetic_ref = magnetic_reference(run, metadata)
 
     results = {}
     for name in estimators:
-        estimator = EstimatorRegistry.resolve(name)()
+        estimator = EstimatorRegistry.resolve(name)(magnetic_ref = magnetic_ref)
         q_est = estimator.run(t, accel, gyro, mag)
 
         total = metrics.attitude_error(q_est, quat_ref)
