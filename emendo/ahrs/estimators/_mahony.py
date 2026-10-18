@@ -50,7 +50,7 @@ class Mahony(ConfiguredEstimator):
                 raise ValueError(f"{name} must be positive. Got {value}.")
         self._k_p = float(k_P)
         self._k_i = float(k_I)
-        self._correction = self.magnetic_world(field_axis = "y")
+        self._correction = self.magnetic_world(frame = "enu")
         self._q: np.ndarray | None = None
         self._bias: np.ndarray | None = None
 

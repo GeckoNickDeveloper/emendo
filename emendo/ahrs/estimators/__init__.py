@@ -17,6 +17,7 @@ from ._complementary import Complementary
 from ._madgwick import Madgwick
 from ._ekf import ExtendedKalman
 from ._mahony import Mahony
+from ._saam import SAAM
 
 # Export
 __all__ = [
@@ -24,4 +25,5 @@ __all__ = [
     'Madgwick',
     'ExtendedKalman',
     'Mahony',
+    'SAAM',
 ]

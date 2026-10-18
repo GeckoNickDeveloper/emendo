@@ -79,40 +79,38 @@ class ConfiguredEstimator(Estimator):
 
         return self._step(float(dt), accel, gyro, mag)
 
-    def magnetic_world(self, field_axis: str = "x") -> np.ndarray:
+    def magnetic_world(self, frame: str = "nwu") -> np.ndarray:
         """
         Magnetic-aligned world axes expressed in ENU, as columns.
 
-        FOR FILTERS WHOSE WORLD IS NOT emendo's. Madgwick, Mahony, Fourati and
-        Complementary derive their magnetic reference from the measurement
-        itself, which aligns one of their horizontal axes with the FIELD rather
-        than with East or North.
+        THREE DIFFERENT FRAMES ACROSS FOUR FILTERS, and not one of the sources
+        says which it uses. All of them derive the magnetic reference from the
+        measurement, so their horizontal axis is the FIELD rather than East or
+        North — but they then disagree about everything else:
 
-        WHICH axis differs between them, and it is not documented anywhere:
-        Madgwick writes the reference as (bx, 0, bz) and Mahony as (0, by, bz).
-        Their worlds are therefore 90 degrees apart -- magnetic NWU against
-        magnetic ENU -- and using one correction for both produces a clean
-        90-degree yaw error that looks like a filter unable to find north.
-        Each caller names its axis; test_mahony_and_madgwick_disagree_on_their_
-        world_frame pins the relation.
+            nwu   Madgwick, Complementary   field on x, up
+            enu   Mahony                    field on y, up
+            ned   SAAM                      field on x, DOWN
+
+        Each was established by probing a known attitude, not by reading. Using
+        the wrong one costs a clean yaw offset and nothing else, which looks
+        like a filter that cannot find north.
 
         BUILT FROM VECTORS, NOT ANGLES. The field column is the normalized
         horizontal reference, so there is no trigonometric expression and no
-        sign to invert. A declination-angle formulation has two plausible
-        spellings that differ by the sign of D and agree at D = 0, which is
-        exactly the case a test would use.
-
-        Filters that take their reference as given -- the EKF -- have emendo's
-        own world and never call this.
+        sign to invert.
         """
         north = np.array([self.magnetic_ref[0], self.magnetic_ref[1], 0.0])
         north /= np.linalg.norm(north)
         up = np.array([0.0, 0.0, 1.0])
-        if field_axis == "x":
+        if frame == "nwu":
             return np.c_[north, np.cross(up, north), up]
-        if field_axis == "y":
+        if frame == "enu":
             return np.c_[np.cross(north, up), north, up]
-        raise ValueError(f"field_axis must be 'x' or 'y'. Got {field_axis!r}.")
+        if frame == "ned":
+            down = np.array([0.0, 0.0, -1.0])
+            return np.c_[north, np.cross(down, north), down]
+        raise ValueError(f"frame must be 'nwu', 'enu' or 'ned'. Got {frame!r}.")
 
     def _on_reset(self) -> None:
         """Drop subclass state. Default: nothing to drop."""

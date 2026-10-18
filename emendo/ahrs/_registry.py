@@ -21,7 +21,7 @@ import order — and §4.10 has a frontend generating its dropdown from that.
 # Imports
 from ._estimator import Estimator
 
-from emendo.ahrs.estimators import Complementary, Madgwick, ExtendedKalman, Mahony
+from emendo.ahrs.estimators import Complementary, Madgwick, ExtendedKalman, Mahony, SAAM
 
 
 # Implementation
@@ -36,6 +36,7 @@ class EstimatorRegistry:
         "madgwick": Madgwick,
         "ekf": ExtendedKalman,
         "mahony": Mahony,
+        "saam": SAAM
     }
 
     @staticmethod

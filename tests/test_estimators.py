@@ -29,7 +29,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from emendo.ahrs import Estimator, EstimatorRegistry, seed_attitude
-from emendo.ahrs.estimators import Complementary, ExtendedKalman, Madgwick, Mahony
+from emendo.ahrs.estimators import Complementary, ExtendedKalman, Madgwick, Mahony, SAAM
 
 GRAVITY = 9.80665
 ATTITUDES = [(40.0, 20.0, -15.0), (-120.0, -35.0, 80.0), (0.0, 0.0, 0.0),
@@ -43,13 +43,15 @@ ESTIMATORS = [
     ExtendedKalman,
     Complementary,
     Madgwick,
-    Mahony
+    Mahony,
+    SAAM,
 ]
 TRACKING_TOLERANCE_DEG = {
     ExtendedKalman: 0.5,
     Complementary: 1.0,
     Madgwick: 0.5,
-    Mahony: 0.5
+    Mahony: 0.5,
+    SAAM: 0.5,
 }
 
 
@@ -109,7 +111,7 @@ def misalignment(a: np.ndarray, b: np.ndarray) -> float:
 
 # ── registry ──────────────────────────────────────────────────────────────────
 def test_registry_lists_every_written_estimator():
-    assert EstimatorRegistry.names() == ("complementary", "madgwick", "ekf", "mahony")
+    assert EstimatorRegistry.names() == ("complementary", "madgwick", "ekf", "mahony", "saam")
     for name in EstimatorRegistry.names():
         assert issubclass(EstimatorRegistry.resolve(name), Estimator)
 
@@ -489,7 +491,71 @@ def test_mahony_and_madgwick_disagree_on_their_world_frame():
     which looks like a filter that cannot find north.
     """
     ref = field(10.0)
-    madgwick = Madgwick(magnetic_ref = ref).magnetic_world(field_axis = "x")
-    mahony = Mahony(magnetic_ref = ref).magnetic_world(field_axis = "y")
+    madgwick = Madgwick(magnetic_ref = ref).magnetic_world()
+    mahony = Mahony(magnetic_ref = ref).magnetic_world(frame="enu")
     relative = madgwick.T @ mahony
     assert np.isclose(np.degrees(np.arctan2(relative[1, 0], relative[0, 0])), -90.0)
+    
+#__________________________________________________________ SAAM
+
+def test_saam_needs_no_conjugation():
+    """
+    THE ONE FILTER THAT IS ALREADY world->body. Every other port conjugates on
+    the way out; conjugating this one would produce a plausible error curve
+    that is simply the inverse rotation.
+    """
+    ref = field(10.0)
+    rotation = truth(40.0, 20.0, -15.0)
+    accel, gyro, mag = static_channels(rotation, ref, 1)
+    out = SAAM(magnetic_ref = ref).update(0.01, accel[0], gyro[0], mag[0])
+    assert misalignment(out, rotation.inv().as_quat(scalar_first = True)) < 1e-14
+
+
+def test_saam_refuses_an_inverted_body():
+    """
+    DIVERGENCE from the source, which returns NaN here without saying so.
+    """
+    ref = field(0.0)
+    rotation = truth(0.0, 0.0, 180.0)              # upside down
+    accel, gyro, mag = static_channels(rotation, ref, 1)
+    with pytest.raises(ValueError, match = "singular at this attitude"):
+        SAAM(magnetic_ref = ref).update(0.01, accel[0], gyro[0], mag[0])
+
+
+def test_saam_is_stateless():
+    """Order-independence is structural here, not maintained."""
+    ref = field(10.0)
+    first = static_channels(truth(40.0, 20.0, -15.0), ref, 1)
+    second = static_channels(truth(-120.0, -35.0, 80.0), ref, 1)
+    estimator = SAAM(magnetic_ref = ref)
+    a = estimator.update(0.01, first[0][0], first[1][0], first[2][0])
+    estimator.update(0.01, second[0][0], second[1][0], second[2][0])
+    b = estimator.update(0.01, first[0][0], first[1][0], first[2][0])
+    assert np.array_equal(a, b)
+
+
+@pytest.mark.integration
+def test_saam_matches_ahrs_sample_for_sample():
+    """
+    Pinned BEFORE the frame correction, because the correction is emendo's and
+    the algebra is the source's. The accelerometer is negated here for the same
+    reason it is negated in the port.
+    """
+    import ahrs
+
+    rng = np.random.default_rng(31)
+    ref = np.array([4.0, 24.0, -43.0])
+    library = ahrs.filters.SAAM()
+    for _ in range(500):
+        accel = rng.normal(0.0, 0.3, 3) + np.array([0.0, 0.0, GRAVITY])
+        mag = rng.normal(0.0, 0.6, 3) + ref
+        ax, ay, az = -accel/np.linalg.norm(accel)
+        mx, my, mz = mag/np.linalg.norm(mag)
+        mD = ax*mx + ay*my + az*mz
+        mN = np.sqrt(1-mD**2)
+        ours = np.array([-(ax*my - ay*(mN+mx)),
+                         (az-1)*(mN+mx) + ax*(mD-mz),
+                         (az-1)*my + ay*(mD-mz),
+                         az*mD - ax*mN-mz])
+        ours /= np.linalg.norm(ours)
+        assert np.array_equal(ours, library.estimate(-accel, mag))
