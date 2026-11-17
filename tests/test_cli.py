@@ -490,3 +490,85 @@ if __name__ == "__main__":
     for sensor, digest in digests.items():
         print(f'        "{sensor}": "{digest}",')
     print("    },")
+
+
+# ─── Hard iron: a scenario timeline, published as truth ──────────────────────
+
+def _hard_iron_run(files, name = "magnet"):
+    scenario = _templates.scenario()
+    duration = scenario["config"]["authored"]["position"]["t"][-1]
+    scenario["config"]["authored"]["hard_iron"] = {
+        "t": [0.0, duration / 2, duration],
+        "values": [[0.0, 0.0, 0.0], [40.0, -10.0, 5.0], [40.0, -10.0, 5.0]],
+    }
+    profile = _templates.profile()
+    profile["config"]["sampling"]["aliasing"] = True
+    profile["config"]["magnetometer"]["noise"] = {"kind": "silent"}
+    paths = files["dir"] / f"{name}_s.json", files["dir"] / f"{name}_p.json"
+    paths[0].write_text(json.dumps(scenario), encoding = "utf-8")
+    paths[1].write_text(json.dumps(profile), encoding = "utf-8")
+    assert main(["generate", "-S", str(paths[0]), "-I", str(paths[1]),
+                 "--out", str(files["dir"] / name)]) == 0
+    arrays, _ = _output.read(files["dir"] / f"{name}.zip")
+    return scenario, arrays
+
+
+def test_hard_iron_is_published_on_the_reference_grid(files):
+    scenario, arrays = _hard_iron_run(files)
+    timeline = scenario["config"]["authored"]["hard_iron"]
+    values = np.asarray(timeline["values"])
+    expected = np.stack([np.interp(arrays["t_reference"], timeline["t"], values[:, k])
+                         for k in range(3)], axis = -1)
+    np.testing.assert_array_equal(arrays["hard_iron"], expected)
+
+
+def test_the_magnetometer_reads_the_field_plus_hard_iron(files):
+    """A silent, unfiltered magnetometer on the reference grid: S = I, so the
+    reading is exactly B + h(t)."""
+    _, arrays = _hard_iron_run(files)
+    np.testing.assert_allclose(arrays["magnetometer"],
+                               arrays["ideal_magnetic_field"] + arrays["hard_iron"],
+                               rtol = 0, atol = 1e-12)
+
+
+def test_without_hard_iron_the_artifact_has_no_hard_iron_array(files):
+    arrays, _ = _output.read(_generate(files))
+    assert "hard_iron" not in arrays
+
+
+
+# ─── Dipoles: the disturbed field, and its share published as truth ──────────
+
+def _dipole_run(files, enabled = True, name = "dipoles"):
+    scenario = _templates.scenario()
+    scenario["config"]["authored"]["dipoles"] = [
+        {"poles": [[0.05, 0.0, 0.0], [0.15, 0.0, 0.0]],
+         "intensity": 2.0e5, "enabled": enabled}]
+    path = files["dir"] / f"{name}.json"
+    path.write_text(json.dumps(scenario), encoding = "utf-8")
+    assert main(["generate", "-S", str(path), "-I", files["I"],
+                 "--out", str(files["dir"] / name)]) == 0
+    return _output.read(files["dir"] / f"{name}.zip")
+
+
+def test_dipoles_are_published_and_in_the_ideal_field(files):
+    arrays, metadata = _dipole_run(files)
+    plain, plain_metadata = _output.read(_generate(files))
+    assert arrays["dipole_magnetic_field"].shape == arrays["position"].shape
+    assert np.abs(arrays["dipole_magnetic_field"]).max() > 1.0
+    assert not np.allclose(arrays["ideal_magnetic_field"],
+                           plain["ideal_magnetic_field"])
+    assert metadata["magnetic_reference"] == plain_metadata["magnetic_reference"]
+
+
+def test_disabled_dipoles_publish_zeros_and_leave_the_field_alone(files):
+    arrays, _ = _dipole_run(files, enabled = False)
+    plain, _ = _output.read(_generate(files))
+    np.testing.assert_array_equal(arrays["dipole_magnetic_field"], 0.0)
+    np.testing.assert_array_equal(arrays["ideal_magnetic_field"],
+                                  plain["ideal_magnetic_field"])
+
+
+def test_without_dipoles_there_is_no_dipole_array(files):
+    arrays, _ = _output.read(_generate(files))
+    assert "dipole_magnetic_field" not in arrays

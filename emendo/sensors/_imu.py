@@ -137,5 +137,6 @@ class IMU:
             ),
             magnetometer = self.magnetometer.measure(
                 ideal.magnetic_field, t, magnetometer_seed,
+                offset = ideal.hard_iron,
             ),
         )

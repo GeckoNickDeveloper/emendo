@@ -5,6 +5,7 @@ The scenario's own endpoints (api v2 §6).
     PUT  /api/scenario/active/generators   ?render   -> {trajectory, unsaved}
     PUT  /api/scenario/active/limits                 -> {limits, unsaved}
     PUT  /api/scenario/active/location               -> {location, unsaved}
+    PUT  /api/scenario/active/dipoles                -> {dipoles, unsaved}
     PUT  /api/scenario/active/metadata               -> {metadata, unsaved}
     GET  /api/scenario/active/trajectory   ?render   -> {trajectory}
     GET  /api/scenario/active/report       ?render   -> Report
@@ -53,6 +54,7 @@ def register(app: Flask) -> None:
     api.route(app, "/api/scenario/active/generators", _generators, "PUT")
     api.route(app, "/api/scenario/active/limits", _limits, "PUT")
     api.route(app, "/api/scenario/active/location", _location, "PUT")
+    api.route(app, "/api/scenario/active/dipoles", _dipoles, "PUT")
     api.route(app, "/api/scenario/active/metadata", _metadata, "PUT")
     api.route(app, "/api/scenario/active/trajectory", _trajectory)
     api.route(app, "/api/scenario/active/report", _report)
@@ -120,13 +122,15 @@ def _commit(change, *, solves: bool):
 
 def _timelines():
     """The keyframes, committed and drawn in one round trip. The body REPLACES
-    every keyframe of both timelines (api v2 §6.1)."""
+    every keyframe of every timeline (api §6.1); a null hard_iron removes it."""
     body = api.body(dto.Timelines)
 
     def change(data: dict) -> None:
         authored = data["config"]["authored"]
-        for name in ("position", "attitude"):
-            authored[name] = getattr(body, name).model_dump(mode = "json")
+        for name in ("position", "attitude", "hard_iron"):
+            timeline = getattr(body, name)
+            authored[name] = (None if timeline is None
+                              else timeline.model_dump(mode = "json"))
 
     solved, _, unsaved = _commit(change, solves = True)
     return jsonify(trajectory = solved, unsaved = unsaved)
@@ -177,6 +181,19 @@ def _location():
                                "date": authored["date"]},
                    unsaved = unsaved)
 
+def _dipoles():
+    """The world's magnetic disturbances. Like the location, they change only
+    the field of an `authored` trajectory, so no trajectory comes back."""
+    body = api.body(dto.Dipoles)
+
+    def change(data: dict) -> None:
+        data["config"]["authored"]["dipoles"] = [
+            dipole.model_dump(mode = "json") for dipole in body.dipoles
+        ] or None
+
+    _, view, unsaved = _commit(change, solves = False)
+    return jsonify(dipoles = view["config"]["authored"]["dipoles"],
+                   unsaved = unsaved)
 
 def _metadata():
     """The document's own name and provenance. `name` is the file name it will

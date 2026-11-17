@@ -102,7 +102,6 @@ def profile_dict(**overrides) -> dict:
             },
             "magnetometer": {
                 "noise": {"kind": "white", "density": 0.5},
-                "hard_iron": [10.0, -5.0, 2.0],
                 "soft_iron": [[1.05, 0.02, 0.0],
                               [0.02, 0.98, 0.01],
                               [0.0, 0.01, 1.01]],
@@ -577,3 +576,115 @@ def test_compound_files_that_are_refused(break_it, message):
     break_it(data["config"])
     with pytest.raises(ConfigurationError, match=message):
         ProfileSerializer.from_dict(data)
+
+
+
+# ═══ Hard iron: a scenario timeline, no longer a profile field ════════════════
+
+HARD_IRON = {"t": [0.0, 2.0, 4.0],
+             "values": [[10.0, 0.0, 0.0], [10.0, 5.0, 0.0], [0.0, 0.0, 0.0]]}
+
+
+def _with_hard_iron() -> dict:
+    data = scenario_dict()
+    data["config"]["authored"]["hard_iron"] = HARD_IRON
+    return data
+
+
+def test_hard_iron_round_trips_in_the_scenario():
+    scenario = ScenarioSerializer.from_dict(_with_hard_iron())
+    written = ScenarioSerializer.to_dict(scenario)
+    assert written["config"]["authored"]["hard_iron"] == HARD_IRON
+    again = ScenarioSerializer.from_dict(json.loads(json.dumps(written)))
+    assert again.config.authored.authored_hash == scenario.config.authored.authored_hash
+
+
+def test_absent_hard_iron_is_omitted():
+    written = ScenarioSerializer.to_dict(ScenarioSerializer.from_dict(scenario_dict()))
+    assert "hard_iron" not in written["config"]["authored"]
+
+
+def test_a_null_hard_iron_reads_as_absent():
+    data = scenario_dict()
+    data["config"]["authored"]["hard_iron"] = None
+    assert ScenarioSerializer.from_dict(data).config.authored.hard_iron is None
+
+
+def test_without_hard_iron_the_hash_is_unchanged():
+    """The six arrays, in their order, exactly as before the timeline existed."""
+    import hashlib
+    authored = ScenarioSerializer.from_dict(scenario_dict()).config.authored
+    digest = hashlib.sha256()
+    for array in (authored.position.t, authored.position.values,
+                  authored.attitude.t, authored.attitude.values,
+                  np.asarray(authored.anchor, dtype=float),
+                  np.asarray([authored.date], dtype=float)):
+        digest.update(np.ascontiguousarray(array, dtype=np.float64).tobytes())
+    assert authored.authored_hash == digest.hexdigest()
+
+
+def test_hard_iron_is_in_the_hash():
+    plain = ScenarioSerializer.from_dict(scenario_dict()).config.authored
+    magnet = ScenarioSerializer.from_dict(_with_hard_iron()).config.authored
+    data = _with_hard_iron()
+    data["config"]["authored"]["hard_iron"]["values"][1] = [10.0, 6.0, 0.0]
+    moved = ScenarioSerializer.from_dict(data).config.authored
+    assert len({plain.authored_hash, magnet.authored_hash, moved.authored_hash}) == 3
+
+
+def test_a_profile_with_hard_iron_is_refused_with_a_pointer():
+    data = profile_dict()
+    data["config"]["magnetometer"]["hard_iron"] = [10.0, -5.0, 2.0]
+    with pytest.raises(ConfigurationError, match="config.authored.hard_iron"):
+        ProfileSerializer.from_dict(data)
+
+
+
+# ═══ Dipoles: config.authored.dipoles ═════════════════════════════════════════
+
+DIPOLES = [{"poles": [[1.0, 0.0, 0.0], [1.1, 0.0, 0.0]],
+            "intensity": 2.0e5, "enabled": True},
+           {"poles": [[0.0, 2.0, 0.0], [0.0, 2.0, 0.05]],
+            "intensity": 1.0e5, "enabled": False}]
+
+
+def _with_dipoles() -> dict:
+    data = scenario_dict()
+    data["config"]["authored"]["dipoles"] = DIPOLES
+    return data
+
+
+def test_dipoles_round_trip():
+    scenario = ScenarioSerializer.from_dict(_with_dipoles())
+    written = ScenarioSerializer.to_dict(scenario)
+    assert written["config"]["authored"]["dipoles"] == DIPOLES
+    again = ScenarioSerializer.from_dict(json.loads(json.dumps(written)))
+    assert again.config.authored.authored_hash == scenario.config.authored.authored_hash
+
+
+@pytest.mark.parametrize("value", [None, []])
+def test_no_dipoles_is_omitted(value):
+    data = scenario_dict()
+    data["config"]["authored"]["dipoles"] = value
+    written = ScenarioSerializer.to_dict(ScenarioSerializer.from_dict(data))
+    assert "dipoles" not in written["config"]["authored"]
+
+
+@pytest.mark.parametrize("break_it, message", [
+    (lambda d: d[0].update(colour="red"), "takes"),
+    (lambda d: d[0].pop("enabled"), "takes"),
+    (lambda d: d[0].update(intensity=0.0), "intensity"),
+])
+def test_dipole_blocks_that_are_refused(break_it, message):
+    data = _with_dipoles()
+    data["config"]["authored"]["dipoles"] = [dict(d) for d in DIPOLES]
+    break_it(data["config"]["authored"]["dipoles"])
+    with pytest.raises(ConfigurationError, match=message):
+        ScenarioSerializer.from_dict(data)
+
+
+def test_dipoles_must_be_a_list():
+    data = scenario_dict()
+    data["config"]["authored"]["dipoles"] = DIPOLES[0]
+    with pytest.raises(ConfigurationError, match="list"):
+        ScenarioSerializer.from_dict(data)

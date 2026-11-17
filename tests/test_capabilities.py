@@ -170,7 +170,7 @@ def test_the_graph_reaches_every_described_type():
             continue
         seen.add(name)
         for field in Capabilities.describe(name)["fields"]:
-            if field["type"] == "ref" and field["target"]:
+            if field["type"] in ("ref", "ref_list") and field["target"]:
                 frontier.append(field["target"])
 
     # The noise SUBCLASSES are reached through the kind selector rather than
@@ -765,3 +765,21 @@ def test_only_the_gyroscope_drifts():
     for owner in ("AccelerometerConfig", "MagnetometerConfig"):
         described = by_name(Capabilities.describe(owner))
         assert "bias_drift" not in described and "bias_limit" not in described
+
+def test_hard_iron_is_a_scenario_timeline():
+    authored = by_name(Capabilities.describe("AuthoredData"))
+    assert authored["hard_iron"]["type"] == "ref"
+    assert authored["hard_iron"]["target"] == authored["position"]["target"]
+    assert not authored["hard_iron"]["required"]
+    assert "hard_iron" not in by_name(Capabilities.describe("MagnetometerConfig"))
+
+
+
+def test_dipoles_are_described():
+    authored = by_name(Capabilities.describe("AuthoredData"))
+    assert authored["dipoles"]["type"] == "ref_list"
+    assert authored["dipoles"]["target"] == "Dipole"
+    dipole = by_name(Capabilities.describe("Dipole"))
+    assert dipole["poles"]["shape"] == [2, 3]
+    assert dipole["intensity"]["range"] == list(ranges.DipoleRanges.INTENSITY)
+    assert dipole["enabled"]["type"] == "bool"

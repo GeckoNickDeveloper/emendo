@@ -102,7 +102,7 @@ class Capabilities:
         )
         from .sensors.constraints import Limits, Zone
         from .sensors.generators import (
-            AuthoredData, EndpointConditions, GeneratorConfig, Timeline,
+            AuthoredData, Dipole, EndpointConditions, GeneratorConfig, Timeline,
         )
         from .sensors.noises import (
             BlueNoiseConfig, BrownNoiseConfig, NoiseConfig, PinkNoiseConfig,
@@ -117,6 +117,7 @@ class Capabilities:
             "GeneratorConfig": GeneratorConfig,
             "AuthoredData": AuthoredData,
             "Timeline": Timeline,
+            "Dipole": Dipole,
             "EndpointConditions": EndpointConditions,
             "Limits": Limits,
             "Zone": Zone,
@@ -371,10 +372,29 @@ class Capabilities:
             description="Per-axis ceiling on the drifting bias's magnitude. "
                         "Requires bias_drift, and may not be below the "
                         "constant bias."),
+        "dipoles": dict(
+            type="ref_list",
+            description="World magnetic disturbances: at most "
+                        "DipoleRanges.MAX_COUNT dipoles whose enabled members "
+                        "add to the anchor field at every position."),
+        "poles": dict(
+            type="matrix", shape=(2, 3), unit="m", range="COORDINATE",
+            description="The two poles as ENU points, [north, south]. Length "
+                        "and axis follow; the pole spheres may not overlap."),
+        "intensity": dict(
+            type="float", unit="uT", range="INTENSITY",
+            description="One pole's field at its own surface. Small neodymium "
+                        "magnets are 1e5 to 5e5 uT."),
+        "enabled": dict(
+            type="bool",
+            description="Whether the dipole adds to the field, for the whole "
+                        "run."),
         "hard_iron": dict(
-            type="vector", shape=(3,), unit="uT", range="HARD_IRON",
-            description="Additive offset from a permanently magnetised object "
-                        "mounted with the sensor."),
+            type="ref",
+            description="Optional hard-iron keyframes: a body-frame offset in "
+                        "uT from a magnetised object near the sensor, linear "
+                        "between keyframes. Same time rules as position and "
+                        "attitude; values bounded by TimelineRanges.HARD_IRON."),
         "soft_iron": dict(
             type="matrix", shape=(3, 3), range="SOFT_IRON_ELEMENT",
             description="Multiplicative distortion from ferrous material "
@@ -639,6 +659,7 @@ class Capabilities:
             return list(bound) if bound else None
 
         for namespace in (ranges.LimitRanges, ranges.ZoneRanges,
+                          ranges.DipoleRanges,
                           ranges.AnchorRanges, ranges.TimelineRanges,
                           ranges.SamplingRanges, ranges.SensorRanges,
                           ranges.NoiseRanges):

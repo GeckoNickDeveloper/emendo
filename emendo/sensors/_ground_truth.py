@@ -55,6 +55,11 @@ class IdealChannels:
     angular_rate: np.ndarray               # (N,3) body, rad/s
     magnetic_field: np.ndarray             # (N,3) body, uT
 
+    #: (N,3) body, uT, or None. The scenario's hard-iron timeline, sampled.
+    #: Not part of magnetic_field, which is the EXTERNAL field at the sensor;
+    #: the magnetometer adds it after soft iron (§8.3, stage 3).
+    hard_iron: np.ndarray | None = None
+
 
 @dataclass(frozen = True, kw_only = True, eq = False)
 class Reference:
@@ -76,6 +81,11 @@ class Reference:
     velocity: np.ndarray                   # (N,3) ENU, m/s
     quat_ref: np.ndarray                   # (N,4) world->body, wxyz
     acc_kinematic_body: np.ndarray         # (N,3) body, m/s^2, gravity-free
+
+    #: (N,3) ENU, uT, or None: what the scenario's enabled dipoles add to the
+    #: field at the body (ruling). Truth beside ideal.magnetic_field, which
+    #: already contains it; None when the scenario declares no dipoles.
+    dipole_magnetic_field: np.ndarray | None = None
 
 
 @dataclass(frozen = True, kw_only = True, eq = False)
@@ -131,12 +141,17 @@ class GroundTruth:
         run artifact is the only thing the evaluating half receives, and the
         arrays alone cannot carry it.
 
-        Read through the generator's own `magnetic(position)` at the origin —
-        the anchor, in the ENU frame positions are expressed in — so a
-        position-varying generator answers it the same way, with no second
+        Read through the magnetic generator's AMBIENT field at the origin — the
+        anchor, in the ENU frame positions are expressed in — so a
+        position-varying model answers it the same way, with no second
         evaluation of the field model here.
+
+        UNDISTURBED (ruling). The scenario's dipoles are NOT in it: this is the
+        field an estimator is told to expect, and blind-axis scoring (C4)
+        measures error about it. A dipole sitting at the origin must not move
+        the reference every filter is configured with.
         """
-        return self.generator.magnetic(np.zeros((1, 3)))[0]
+        return self.generator.magnetic_generator.ambient(np.zeros((1, 3)))[0]
 
     @property
     def in_blackout_zone(self) -> bool:
@@ -173,7 +188,8 @@ class GroundTruth:
         acceleration = self.generator.acceleration(t)          # KINEMATIC
         rotation = self.generator.rotation(t)                  # body -> world
         rate_world = self.generator.angular_rate_world(t)
-        field_world = self.generator.magnetic(position)        # ENU uT
+        field_world = self.generator.magnetic(position)        # ENU uT, + dipoles
+        dipole_world = self.generator.dipole_field(position)   # ENU uT, or None
 
         # SPECIFIC FORCE = kinematic acceleration MINUS gravity.
         #
@@ -198,20 +214,37 @@ class GroundTruth:
         field_body = rotation.apply(field_world, inverse = True)
         acc_kinematic_body = rotation.apply(acceleration, inverse = True)
 
+        # ── Hard iron: authored in the body frame, so no crossing ─────────────
+        hard_iron = self._hard_iron(t)
+
         return GroundTruthSample(
             t = t,
             ideal = IdealChannels(
                 specific_force = specific_force_body,
                 angular_rate = rate_body,
                 magnetic_field = field_body,
+                hard_iron = hard_iron,
             ),
             reference = Reference(
                 position = position,
                 velocity = velocity,
                 quat_ref = self._quaternion(rotation),
                 acc_kinematic_body = acc_kinematic_body,
+                dipole_magnetic_field = dipole_world,
             ),
         )
+
+    def _hard_iron(self, t: np.ndarray) -> np.ndarray | None:
+        """
+        (N,3) hard iron on t, LINEAR between keyframes; None when the scenario
+        declares none. The timeline spans [0, duration] exactly, so np.interp
+        never extrapolates on a grid inside it.
+        """
+        timeline = self.generator.config.authored.hard_iron
+        if timeline is None:
+            return None
+        return np.stack([np.interp(t, timeline.t, timeline.values[:, axis])
+                         for axis in range(3)], axis = -1)
 
     @staticmethod
     def _quaternion(rotation: Rotation) -> np.ndarray:

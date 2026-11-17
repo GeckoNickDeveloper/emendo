@@ -24,7 +24,7 @@ from ..constants import schema
 from ..errors import ConfigurationError, EmendoError
 from ..sensors.constraints import Limits, Zone
 from ..sensors.generators import (
-    AuthoredData, EndpointConditions, GeneratorConfig, Timeline,
+    AuthoredData, Dipole, EndpointConditions, GeneratorConfig, Timeline,
 )
 from ._scenario import Scenario
 
@@ -74,6 +74,11 @@ class ScenarioSerializer:
                     # asking them to write down something they cannot vary.
                     position = ScenarioSerializer._timeline(authored["position"]),
                     attitude = ScenarioSerializer._timeline(authored["attitude"]),
+                    hard_iron = (
+                        None if authored.get("hard_iron") is None
+                        else ScenarioSerializer._timeline(authored["hard_iron"])
+                    ),
+                    dipoles = ScenarioSerializer._dipoles(authored.get("dipoles")),
                 ),
                 kinematic = config["kinematic"],
                 attitude = config["attitude"],
@@ -83,6 +88,30 @@ class ScenarioSerializer:
             ),
             limits = ScenarioSerializer._limits(data.get("limits", {})),
         )
+
+    @staticmethod
+    def _dipoles(blocks) -> tuple[Dipole, ...]:
+        """
+        Absent, null and [] all mean no dipoles. Each block is exactly
+        {poles, intensity, enabled}; an extra key is a typo, not a comment.
+        """
+        if blocks is None:
+            return ()
+        if not isinstance(blocks, list):
+            raise ConfigurationError("dipoles must be a list of dipole blocks")
+        expected = {"poles", "intensity", "enabled"}
+        dipoles = []
+        for index, block in enumerate(blocks):
+            if set(block) != expected:
+                raise ConfigurationError(
+                    f"dipole {index} takes {sorted(expected)}; got {sorted(block)}"
+                )
+            dipoles.append(Dipole(
+                poles = np.asarray(block["poles"], dtype = np.float64),
+                intensity = float(block["intensity"]),
+                enabled = block["enabled"],
+            ))
+        return tuple(dipoles)
 
     @staticmethod
     def _timeline(block: dict) -> Timeline:
@@ -193,6 +222,18 @@ class ScenarioSerializer:
                 "y": list(limits.zone.y),
                 "z": list(limits.zone.z),
             }
+
+        if authored.hard_iron is not None:
+            block["config"]["authored"]["hard_iron"] = \
+                ScenarioSerializer._timeline_dict(authored.hard_iron)
+
+        if authored.dipoles:
+            block["config"]["authored"]["dipoles"] = [
+                {"poles": dipole.poles.tolist(),
+                 "intensity": float(dipole.intensity),
+                 "enabled": bool(dipole.enabled)}
+                for dipole in authored.dipoles
+            ]
 
         return block
 

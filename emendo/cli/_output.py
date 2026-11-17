@@ -174,7 +174,7 @@ def truth_arrays(sample) -> dict[str, np.ndarray]:
     degrade the ideal with — it IS the ideal case, and a consumer comparing an
     estimator against ideal inputs is a legitimate use.
     """
-    return {
+    arrays = {
         "t_reference": sample.t,
         "position": sample.reference.position,
         "velocity": sample.reference.velocity,
@@ -184,6 +184,15 @@ def truth_arrays(sample) -> dict[str, np.ndarray]:
         "ideal_angular_rate": sample.ideal.angular_rate,
         "ideal_magnetic_field": sample.ideal.magnetic_field,
     }
+    # The scenario's hard iron, as truth, only when it declares one: without
+    # it the artifact is file for file what it was before the timeline existed.
+    if sample.ideal.hard_iron is not None:
+        arrays["hard_iron"] = sample.ideal.hard_iron
+    # Likewise the dipoles' share of the field, ENU, whenever the scenario
+    # declares any (zeros when all are disabled).
+    if sample.reference.dipole_magnetic_field is not None:
+        arrays["dipole_magnetic_field"] = sample.reference.dipole_magnetic_field
+    return arrays
 
 
 def measurement_arrays(measurement) -> dict[str, np.ndarray]:

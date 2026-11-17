@@ -359,8 +359,23 @@ class Device[TConfig: SensorConfig](ABC):
 
     # ── The pipeline ──────────────────────────────────────────────────────────
 
-    def measure(self, ideal_body: np.ndarray, t: np.ndarray,
-                seeds) -> DeviceMeasurement:
+    @staticmethod
+    def _offset(offset: np.ndarray, shape: tuple) -> np.ndarray:
+        """
+        An additive body-frame term the SCENARIO supplies, (M,3) on the
+        oversampled grid: today the magnetometer's hard iron (IdealChannels).
+        Added at stage 3, after the device's own offsets, so the magnetometer
+        reads S·B + h(t).
+        """
+        offset = np.asarray(offset, dtype = float)
+        if offset.shape != shape:
+            raise ValueError(
+                f"offset has shape {offset.shape}; the channel is {shape}"
+            )
+        return offset
+
+    def measure(self, ideal_body: np.ndarray, t: np.ndarray, seeds,
+                offset: np.ndarray | None = None) -> DeviceMeasurement:
         """
         (M,3) ideal body channel on the oversampled grid -> DeviceMeasurement.
 
@@ -375,6 +390,8 @@ class Device[TConfig: SensorConfig](ABC):
 
         x = x + self._noise(x.shape[0], seeds)            # 2
         x = self._apply_offsets(x, t)                     # 3
+        if offset is not None:                            # 3, scenario's
+            x = x + self._offset(offset, x.shape)
         x, clipped = self._saturate(x)                    # 4
         x = self._apply_nonlinear(x)                      # 5
 

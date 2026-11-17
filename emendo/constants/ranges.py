@@ -113,6 +113,25 @@ class TimelineRanges:                   # namespace, no instantiation
     MIN_KEYFRAME_SPACING = 1.0e-6              # s, strictly-increasing epsilon
 
 
+    # Hard-iron timeline values (AuthoredData.hard_iron), uT per axis, body
+    # frame. Moved from SensorRanges with the field itself: hard iron is
+    # authored in the scenario now, not declared by the instrument.
+    HARD_IRON          = (-500.0, 500.0)
+
+class DipoleRanges:                     # namespace, no instantiation
+    """
+    Bounds on authored dipoles (AuthoredData.dipoles).
+
+    INTENSITY is one pole's field at its own surface, strictly positive.
+    Ceiling by ruling: 5 T is past any permanent magnet. Typical small
+    neodymium magnets are 1e5-5e5 uT (0.1-0.5 T).
+
+    [UNSOURCED] MAX_COUNT: a malformed file must not ask for an unbounded sum
+    per sample; 32 is generous for a test scenario.
+    """
+    INTENSITY          = (0.0, 5.0e6)       # uT, low exclusive
+    MAX_COUNT          = 32
+
 class SamplingRanges:                   # namespace, no instantiation
     """
     Bounds on profile.json's `sampling` block (§4.3, §8.3).
@@ -164,7 +183,6 @@ class SensorRanges:                     # namespace, no instantiation
         "accelerometer": (-10.0, 10.0),     # m/s^2
         "gyroscope":     (-1.0, 1.0),       # rad/s
     }
-    HARD_IRON          = (-500.0, 500.0)    # uT, per axis
 
     # C7. Gyroscope bias drift, b(t) = bias + bias_drift * t, clamped per axis
     # at +/- bias_limit. [UNSOURCED] DRIFT: 1e-3 rad/s^2 is ~0.06 deg/s gained

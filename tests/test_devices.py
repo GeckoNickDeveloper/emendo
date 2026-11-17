@@ -175,6 +175,8 @@ def test_magnetometer_applies_soft_iron_before_hard_iron():
     is added afterwards. Reversing them would apply the soft-iron matrix to the
     magnet's own field, which is not what happens.
 
+    Hard iron is the scenario's now, so it arrives as measure()'s `offset`.
+
     Constructed so the two orders give different answers: a non-identity matrix
     and a non-zero offset.
     """
@@ -182,12 +184,11 @@ def test_magnetometer_applies_soft_iron_before_hard_iron():
                      [0.0, 1.0, 0.0],
                      [0.0, 0.0, 1.0]])
     hard = np.array([10.0, 0.0, 0.0])
-    config = MagnetometerConfig(noise=SilentNoiseConfig(),
-                                soft_iron=soft, hard_iron=hard)
+    config = MagnetometerConfig(noise=SilentNoiseConfig(), soft_iron=soft)
     device = Magnetometer(config, sampling(aliasing=True))
 
     x = np.tile([20.0, 5.0, -40.0], (N, 1))
-    out = device.measure(x, grid(), seeds())
+    out = device.measure(x, grid(), seeds(), offset=np.tile(hard, (N, 1)))
 
     correct = x[::4] @ soft.T + hard              # 20*2 + 10 = 50
     reversed_order = (x[::4] + hard) @ soft.T     # (20+10)*2 = 60
@@ -641,3 +642,11 @@ def test_a_constant_bias_reads_as_before():
 def test_drift_declarations_that_are_refused(arguments, message):
     with pytest.raises(ConfigurationError, match=message):
         GyroscopeConfig(noise=SilentNoiseConfig(), **arguments)
+
+
+
+def test_an_offset_of_the_wrong_shape_is_refused():
+    device = Magnetometer(MagnetometerConfig(noise=SilentNoiseConfig()),
+                          sampling(aliasing=True))
+    with pytest.raises(ValueError, match="offset"):
+        device.measure(np.zeros((N, 3)), grid(), seeds(), offset=np.zeros((N - 1, 3)))

@@ -25,7 +25,7 @@ from scipy.spatial.transform import Rotation
 from emendo.constants import conventions, physical
 from emendo.sensors import GravityModel, GroundTruth
 from emendo.sensors.generators import (
-    AuthoredData, Generator, GeneratorConfig, Timeline, EndpointConditions
+    AuthoredData, Dipole, Generator, GeneratorConfig, Timeline, EndpointConditions
 )
 
 
@@ -400,14 +400,16 @@ def test_sample_shapes():
 def test_ideal_carries_no_world_frame_quantities():
     """
     §8.6 — a Device must never see a quaternion or a world-frame vector. The
-    structural guarantee is that IdealChannels has exactly three fields and all
-    three are body-frame channels; asserting the field set is what keeps a
-    future convenience addition from quietly breaking it.
+    structural guarantee is that IdealChannels has exactly four fields and all
+    four are body-frame: three channels and the scenario's hard iron. Asserting
+    the field set is what keeps a future convenience addition from quietly
+    breaking it.
     """
     from dataclasses import fields
     from emendo.sensors import IdealChannels
     names = {f.name for f in fields(IdealChannels)}
-    assert names == {"specific_force", "angular_rate", "magnetic_field"}
+    assert names == {"specific_force", "angular_rate", "magnetic_field",
+                     "hard_iron"}
 
 
 def test_ground_truth_takes_only_a_generator():
@@ -469,3 +471,126 @@ def test_velocity_aligned_composes_end_to_end():
         atol=1e-9,
     )
     assert np.isfinite(sample.ideal.specific_force).all()
+
+
+
+# ═══ Hard iron (ruling): a body-frame scenario timeline ════════════════════════
+
+HARD_T = [0.0, 4.0, DURATION]
+HARD_VALUES = [[10.0, 0.0, -5.0], [30.0, -20.0, 5.0], [30.0, -20.0, 5.0]]
+
+
+def truth_with_hard_iron(yaw=0.0, n=6):
+    t = np.linspace(0.0, DURATION, n)
+    data = AuthoredData(
+        anchor=ANCHOR, date=DATE,
+        position=timeline(t, np.zeros((n, 3))),
+        attitude=timeline(t, np.tile([0.0, 0.0, yaw], (n, 1))),
+        hard_iron=timeline(HARD_T, HARD_VALUES),
+    )
+    return GroundTruth(Generator(GeneratorConfig(
+        authored=data, kinematic="cubic", attitude="spline", magnetic="anchor",
+        spline_order=3)))
+
+
+def test_no_timeline_means_no_hard_iron():
+    assert static_truth().evaluate(np.linspace(0.0, DURATION, 11)).ideal.hard_iron is None
+
+
+def test_hard_iron_is_linear_between_keyframes():
+    t = np.linspace(0.0, DURATION, 101)
+    sampled = truth_with_hard_iron().evaluate(t).ideal.hard_iron
+    values = np.asarray(HARD_VALUES)
+    expected = np.stack([np.interp(t, HARD_T, values[:, k]) for k in range(3)], -1)
+    np.testing.assert_array_equal(sampled, expected)
+    np.testing.assert_array_equal(sampled[0], values[0])
+    np.testing.assert_array_equal(sampled[-1], values[-1])
+    i = int(np.searchsorted(t, 2.0))
+    np.testing.assert_allclose(sampled[i], (values[0] + values[1]) / 2, atol=1e-12)
+
+
+def test_hard_iron_is_body_frame_and_ignores_attitude():
+    t = np.linspace(0.0, DURATION, 21)
+    level = truth_with_hard_iron(yaw=0.0).evaluate(t).ideal.hard_iron
+    turned = truth_with_hard_iron(yaw=90.0).evaluate(t).ideal.hard_iron
+    np.testing.assert_array_equal(level, turned)
+
+
+def test_hard_iron_stays_out_of_the_external_field():
+    """ideal.magnetic_field is the field AT the sensor, before the magnet."""
+    t = np.linspace(0.0, DURATION, 21)
+    with_magnet = truth_with_hard_iron().evaluate(t).ideal.magnetic_field
+    without = static_truth().evaluate(t).ideal.magnetic_field
+    np.testing.assert_array_equal(with_magnet, without)
+
+
+@pytest.mark.parametrize("t, values, message", [
+    ([0.0, 5.0], [[0.0] * 3] * 2, "end with the others"),
+    ([0.0, DURATION], [[0.0] * 3, [600.0, 0.0, 0.0]], "outside"),
+])
+def test_hard_iron_timelines_that_are_refused(t, values, message):
+    from emendo.errors import ConfigurationError
+    n = 6
+    grid = np.linspace(0.0, DURATION, n)
+    with pytest.raises(ConfigurationError, match=message):
+        AuthoredData(anchor=ANCHOR, date=DATE,
+                     position=timeline(grid, np.zeros((n, 3))),
+                     attitude=timeline(grid, np.zeros((n, 3))),
+                     hard_iron=timeline(t, values))
+
+
+def test_hard_iron_needs_triples():
+    from emendo.errors import ConfigurationError
+    n = 6
+    grid = np.linspace(0.0, DURATION, n)
+    scalar = Timeline(t=np.array([0.0, DURATION]), values=np.zeros(2))
+    with pytest.raises(ConfigurationError, match="value_shape"):
+        AuthoredData(anchor=ANCHOR, date=DATE,
+                     position=timeline(grid, np.zeros((n, 3))),
+                     attitude=timeline(grid, np.zeros((n, 3))),
+                     hard_iron=scalar)
+
+
+
+# ═══ Dipoles (ruling): in the ideal channel, published apart as truth ═════════
+
+MAGNET = Dipole(poles=np.array([[0.05, 0.0, 0.0], [0.15, 0.0, 0.0]]),
+                intensity=2.0e5, enabled=True)
+
+
+def truth_near_a_magnet(yaw=90.0, n=6):
+    t = np.linspace(0.0, DURATION, n)
+    data = AuthoredData(anchor=ANCHOR, date=DATE,
+                        position=timeline(t, np.zeros((n, 3))),
+                        attitude=timeline(t, np.tile([0.0, 0.0, yaw], (n, 1))),
+                        dipoles=(MAGNET,))
+    return GroundTruth(Generator(GeneratorConfig(
+        authored=data, kinematic="cubic", attitude="spline", magnetic="anchor",
+        spline_order=3)))
+
+
+def test_the_ideal_field_is_the_anchor_plus_the_dipoles_in_the_body():
+    truth = truth_near_a_magnet()
+    sample = truth.evaluate(np.linspace(0.0, DURATION, 11))
+    world = truth.magnetic_reference + sample.reference.dipole_magnetic_field
+    rotation = Rotation.from_euler("ZYX", [90.0, 0.0, 0.0], degrees=True)
+    np.testing.assert_allclose(sample.ideal.magnetic_field,
+                               rotation.apply(world, inverse=True), atol=1e-6)
+
+
+def test_the_dipole_truth_is_world_frame_and_attitude_free():
+    t = np.linspace(0.0, DURATION, 11)
+    turned = truth_near_a_magnet(yaw=90.0).evaluate(t).reference.dipole_magnetic_field
+    level = truth_near_a_magnet(yaw=0.0).evaluate(t).reference.dipole_magnetic_field
+    np.testing.assert_array_equal(turned, level)
+    np.testing.assert_allclose(turned, np.tile(MAGNET.field(np.zeros((1, 3))), (11, 1)))
+
+
+def test_the_magnetic_reference_stays_undisturbed():
+    assert np.array_equal(truth_near_a_magnet().magnetic_reference,
+                          static_truth().magnetic_reference)
+
+
+def test_no_dipoles_means_no_dipole_truth():
+    sample = static_truth().evaluate(np.linspace(0.0, DURATION, 11))
+    assert sample.reference.dipole_magnetic_field is None

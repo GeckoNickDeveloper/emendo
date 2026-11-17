@@ -16,38 +16,21 @@ class MagnetometerConfig(SensorConfig):
     """
     Measures MAGNETIC FLUX DENSITY in microtesla, body frame.
 
-    TWO DISTORTIONS, both linear, both applied in _apply_offsets:
-
-    HARD IRON is an additive offset — a permanently magnetised object mounted
-    with the sensor, adding a constant body-frame vector.
-
     SOFT IRON is a multiplicative 3x3 — ferrous material that redirects the
-    ambient field, turning a sphere of readings into an ellipsoid. Applied
-    before hard iron, matching the physics: the field is distorted, then the
-    local magnet's contribution is added.
+    ambient field, turning a sphere of readings into an ellipsoid.
 
-    Together they are what magnetometer calibration routines estimate, which is
-    why a corpus needs both to be a meaningful test of one.
+    HARD IRON IS NOT HERE (ruling). It is the scenario's: a body-frame
+    timeline (AuthoredData.hard_iron), because a magnet that moves or switches
+    is part of what happened, not of what the instrument is. The magnetometer
+    still adds it after soft iron, so the reading is S·B + h(t).
     """
 
     CHANNEL: ClassVar[str] = "magnetometer"
 
-    hard_iron: np.ndarray | None = None    # (3,) uT, additive
     soft_iron: np.ndarray | None = None    # (3,3) dimensionless, multiplicative
 
     def __post_init__(self):
         super().__post_init__()
-
-        if self.hard_iron is not None:
-            if self.hard_iron.shape != (3,):
-                raise ConfigurationError(
-                    f"hard_iron must be (3,); got {self.hard_iron.shape}"
-                )
-            low, high = ranges.SensorRanges.HARD_IRON
-            if not np.all((low <= self.hard_iron) & (self.hard_iron <= high)):
-                raise ConfigurationError(
-                    f"hard_iron {self.hard_iron} outside [{low}, {high}] uT"
-                )
 
         if self.soft_iron is not None:
             if self.soft_iron.shape != (3, 3):

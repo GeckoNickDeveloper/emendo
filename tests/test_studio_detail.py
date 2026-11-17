@@ -60,6 +60,7 @@ def _moving(client, max_velocity = None):
                      "values": [[30.0 * i, 0.0, 0.0] for i in range(count)]},
         "attitude": {"t": authored["attitude"]["t"],
                      "values": [[0.0, 0.0, 20.0 * i] for i in range(count)]},
+        "hard_iron": None,
     }
     assert client.put("/api/scenario/active/timelines",
                       json = timelines).status_code == 200
@@ -154,7 +155,8 @@ def test_speed_flags_mark_exactly_the_samples_over_the_limit(both):
 def test_authored_works_on_edits_too(both):
     authored = both.get("/api/scenario/active").get_json()["document"] \
         ["config"]["authored"]
-    timelines = {name: authored[name] for name in ("position", "attitude")}
+    timelines = {name: authored[name]
+                 for name in ("position", "attitude", "hard_iron")}
     response = both.put("/api/scenario/active/timelines?render=authored",
                         json = timelines)
     assert response.status_code == 200

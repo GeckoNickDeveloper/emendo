@@ -29,10 +29,11 @@ import pytest
 from scipy.interpolate import BSpline, PPoly, make_interp_spline
 from scipy.spatial.transform import Rotation
 
-from emendo.constants import conventions, physical
+from emendo.constants import conventions, physical, ranges
 from emendo.errors import ConfigurationError, InsufficientKeyframesError
 from emendo.sensors.generators import (
     AuthoredData,
+    Dipole,
     Generator,
     EndpointConditions,
     GeneratorConfig,
@@ -643,3 +644,130 @@ def test_scipy_bspline_assumptions():
         np.testing.assert_allclose(
             uniq[(uniq >= t[0]) & (uniq <= t[-1])], t, atol=1e-12,
         )
+
+
+
+# ═══ Dipoles (ruling): two charged spheres per dipole ══════════════════════════
+
+A = physical.Dipoles.POLE_RADIUS
+B0 = 2.0e5                                       # uT, a small neodymium magnet
+NORTH, SOUTH = np.array([0.0, 0.0, 0.0]), np.array([0.1, 0.0, 0.0])
+L = 0.1
+
+
+def dipole(north=NORTH, south=SOUTH, intensity=B0, enabled=True):
+    return Dipole(poles=np.array([north, south], float), intensity=intensity,
+                  enabled=enabled)
+
+
+def test_the_pole_radius_is_one_cubic_centimetre():
+    assert 4.0 / 3.0 * np.pi * A ** 3 == pytest.approx(physical.Dipoles.POLE_VOLUME,
+                                                       rel=1e-12)
+
+
+def test_the_surface_of_a_pole_reads_its_intensity():
+    """On the axis, just outside north, away from south: own pole B0, minus
+    south's B0 (a / (L + a))^2, both along the axis."""
+    point = NORTH - np.array([A, 0.0, 0.0])
+    field = dipole().field(point[None])[0]
+    expected = -(B0 - B0 * (A / (L + A)) ** 2)            # points away from north
+    np.testing.assert_allclose(field, [expected, 0.0, 0.0], rtol=1e-12)
+
+
+def test_the_centre_of_a_pole_feels_only_the_other_pole():
+    field = dipole().field(NORTH[None])[0]
+    np.testing.assert_allclose(field, [B0 * (A / L) ** 2, 0.0, 0.0], rtol=1e-12)
+
+
+def test_the_field_is_continuous_at_the_sphere_surface():
+    lone = dipole(south=[1.0, 0.0, 0.0])                 # far enough to be smooth
+    direction = np.array([0.0, 1.0, 0.0])
+    inside = lone.field((NORTH + A * (1 - 1e-9) * direction)[None])[0]
+    outside = lone.field((NORTH + A * (1 + 1e-9) * direction)[None])[0]
+    np.testing.assert_allclose(inside, outside, rtol=1e-6)
+
+
+def test_far_away_it_is_a_dipole():
+    """On the axis at R >> L: |B| -> 2 B0 a^2 L / R^3 (k q = B0 a^2)."""
+    R = 100.0 * L
+    point = (NORTH + SOUTH) / 2 + np.array([R, 0.0, 0.0])
+    field = dipole().field(point[None])[0]
+    assert np.linalg.norm(field) == pytest.approx(2 * B0 * A ** 2 * L / R ** 3,
+                                                  rel=1e-3)
+
+
+def test_swapping_the_poles_reverses_the_field():
+    points = np.random.default_rng(1).uniform(-1.0, 1.0, (50, 3))
+    np.testing.assert_allclose(dipole(SOUTH, NORTH).field(points),
+                               -dipole().field(points), rtol=1e-12)
+
+
+@pytest.mark.parametrize("arguments, message", [
+    (dict(poles=np.zeros(3)), r"\(2,3\)"),
+    (dict(poles=np.array([[0.0, 0, 0], [2 * A * 0.99, 0, 0]])), "overlap"),
+    (dict(poles=np.array([[0.0, 0, 0], [2000.0, 0, 0]])), "outside"),
+    (dict(intensity=0.0), "intensity"),
+    (dict(intensity=5.0e6 + 1.0), "intensity"),
+    (dict(enabled=1), "bool"),
+])
+def test_dipoles_that_are_refused(arguments, message):
+    values = dict(poles=np.array([NORTH, SOUTH]), intensity=B0, enabled=True)
+    values.update(arguments)
+    with pytest.raises(ConfigurationError, match=message):
+        Dipole(**values)
+
+
+def test_the_poles_may_touch():
+    dipole(south=[2 * A, 0.0, 0.0])
+
+
+def with_dipoles(*dipoles):
+    data = authored()
+    return AuthoredData(anchor=data.anchor, date=data.date, position=data.position,
+                        attitude=data.attitude, dipoles=tuple(dipoles))
+
+
+def test_at_most_max_count_dipoles():
+    with pytest.raises(ConfigurationError, match="at most"):
+        with_dipoles(*[dipole()] * (ranges.DipoleRanges.MAX_COUNT + 1))
+    with_dipoles(*[dipole()] * ranges.DipoleRanges.MAX_COUNT)
+
+
+def test_dipoles_enter_the_hash_only_when_declared():
+    plain = authored().authored_hash
+    assert with_dipoles().authored_hash == plain
+    hashes = {with_dipoles(dipole()).authored_hash,
+              with_dipoles(dipole(enabled=False)).authored_hash,
+              with_dipoles(dipole(intensity=3.0e5)).authored_hash, plain}
+    assert len(hashes) == 4
+
+
+def generator_with(*dipoles):
+    return Generator(GeneratorConfig(authored=with_dipoles(*dipoles),
+                                     kinematic="cubic", attitude="spline",
+                                     magnetic="anchor", spline_order=3))
+
+
+POINTS = np.random.default_rng(2).uniform(-0.5, 0.5, (40, 3))
+
+
+def test_without_dipoles_the_field_is_the_ambient_field_itself():
+    generator = generator_with()
+    np.testing.assert_array_equal(generator.magnetic(POINTS),
+                                  generator.magnetic_generator.ambient(POINTS))
+    assert generator.dipole_field(POINTS) is None
+
+
+def test_the_field_is_ambient_plus_the_enabled_dipoles():
+    on, off = dipole(), dipole(north=[0, 0.3, 0], south=[0, 0.4, 0], enabled=False)
+    generator = generator_with(on, off)
+    np.testing.assert_allclose(generator.dipole_field(POINTS), on.field(POINTS),
+                               rtol=0, atol=1e-9)
+    np.testing.assert_allclose(generator.magnetic(POINTS),
+                               generator.magnetic_generator.ambient(POINTS)
+                               + on.field(POINTS), rtol=0, atol=1e-9)
+
+
+def test_all_disabled_is_zeros_not_none():
+    generator = generator_with(dipole(enabled=False))
+    np.testing.assert_array_equal(generator.dipole_field(POINTS), 0.0)

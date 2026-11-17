@@ -27,9 +27,16 @@ from . import _dto as dto
 
 # Implementation
 def scenario(data: dict) -> dict:
-    """Every limit present, null when unset."""
+    """Every limit present, null when unset; so are config.authored's two
+    optional keys, the hard-iron timeline and the dipoles. A null `dipoles`
+    means none; the dipoles edit itself takes a list, [] to remove them."""
     view = dict(data)
     view["limits"] = _fill(data.get("limits", {}), dto.Limits)
+    if isinstance(data.get("config", {}).get("authored"), dict):
+        config = dict(data["config"])
+        config["authored"] = {"hard_iron": None, "dipoles": None,
+                              **config["authored"]}
+        view["config"] = config
     return view
 
 

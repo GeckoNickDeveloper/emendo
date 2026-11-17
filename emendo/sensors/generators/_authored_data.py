@@ -32,6 +32,7 @@ import numpy as np
 
 from ...constants import physical, ranges
 from ...errors import ConfigurationError
+from ._dipole import Dipole
 
 # Implementation
 @dataclass(frozen = True, kw_only = True, eq = False)
@@ -163,6 +164,21 @@ class AuthoredData:
     date: float                            # decimal year
     position: Timeline                     # values (K,3) ENU metres
     attitude: Timeline                     # values (M,3) rpy degrees
+
+
+    #: Body-frame hard iron, uT, read LINEARLY between keyframes; optional.
+    #:
+    #: IN THE SCENARIO, NOT THE PROFILE (ruling). A magnet that moves, switches
+    #: or is added mid-flight is part of what HAPPENED, not of what the
+    #: instrument is. Same rules as the other two timelines: starts at 0,
+    #: ends at the duration, at least two keyframes. No generator reads it;
+    #: GroundTruth samples it and the magnetometer adds it after soft iron.
+    hard_iron: Timeline | None = None      # values (H,3) uT, body
+
+    #: World magnetic disturbances: the anchor field plus every ENABLED dipole
+    #: is the field at a position (ruling). Empty means none, and a scenario
+    #: without dipoles is what it was before they existed.
+    dipoles: tuple[Dipole, ...] = ()
     
     def __post_init__(self):
         # ── Anchor ────────────────────────────────────────────────────────────
@@ -243,6 +259,39 @@ class AuthoredData:
                 f"only the end time is constrained."
             )
 
+        # ── Hard iron ─────────────────────────────────────────────────────────
+        #
+        # Optional. When present it obeys the same end-time rule as the other
+        # two — exactly, for the same reason — so it covers the whole run and
+        # is never extrapolated.
+        if self.hard_iron is not None:
+            if self.hard_iron.value_shape != (3,):
+                raise ConfigurationError(
+                    f"hard_iron Timeline must declare value_shape=(3,); "
+                    f"got {self.hard_iron.value_shape}"
+                )
+            if self.hard_iron.t[-1] != self.position.t[-1]:
+                raise ConfigurationError(
+                    f"hard_iron timeline must end with the others; it ends at "
+                    f"{self.hard_iron.t[-1]}, position at {self.position.t[-1]}"
+                )
+            low, high = ranges.TimelineRanges.HARD_IRON
+            values = self.hard_iron.values
+            if not np.all((low <= values) & (values <= high)):
+                raise ConfigurationError(
+                    f"hard_iron values outside [{low}, {high}] uT"
+                )
+            
+        # ── Dipoles ───────────────────────────────────────────────────────────
+        if not isinstance(self.dipoles, tuple) or not all(
+                isinstance(dipole, Dipole) for dipole in self.dipoles):
+            raise ConfigurationError("dipoles must be a tuple of Dipole")
+        if len(self.dipoles) > ranges.DipoleRanges.MAX_COUNT:
+            raise ConfigurationError(
+                f"{len(self.dipoles)} dipoles; at most "
+                f"{ranges.DipoleRanges.MAX_COUNT}"
+            )
+        
         # ── Duration ──────────────────────────────────────────────────────────
         low, high = ranges.TimelineRanges.DURATION
         if not (low <= self.duration <= high):
@@ -295,13 +344,24 @@ class AuthoredData:
         differently. Changing either silently invalidates every hash already
         published. Arrays are cast to float64 explicitly rather than trusted to
         already be, and the anchor and date go through the same cast.
+
+        HARD IRON AND DIPOLES ARE APPENDED ONLY WHEN PRESENT, after everything
+        else, so a scenario without them keeps the hash it had before they
+        existed. Each dipole contributes its poles, its intensity and its
+        enabled flag, in declaration order.
         """
         digest = hashlib.sha256()
-        for array in (
+        arrays = [
             self.position.t, self.position.values,
             self.attitude.t, self.attitude.values,
             np.asarray(self.anchor, dtype = float),
             np.asarray([self.date], dtype = float),
-        ):
+        ]
+        if self.hard_iron is not None:
+            arrays += [self.hard_iron.t, self.hard_iron.values]
+        for dipole in self.dipoles:
+            arrays += [dipole.poles,
+                       np.asarray([dipole.intensity, float(dipole.enabled)])]
+        for array in arrays:
             digest.update(np.ascontiguousarray(array, dtype = np.float64).tobytes())
         return digest.hexdigest()

@@ -164,6 +164,16 @@ class Generator:
         makes a position-varying generator a new class rather than a new
         interface.
 
-        Callers pass position(t), not t. GroundTruth does exactly that.
+                Callers pass position(t), not t. GroundTruth does exactly that.
+
+        The ambient field PLUS the scenario's enabled dipoles (ruling); the
+        two halves are magnetic_generator.ambient and .disturbance.
         """
         return self.magnetic_generator.magnetic(position)
+
+    def dipole_field(self, position) -> np.ndarray | None:
+        """
+        (N,3) ENU microtesla from the enabled dipoles alone, or None when the
+        scenario declares none. Published as truth beside the total.
+        """
+        return self.magnetic_generator.disturbance(position)

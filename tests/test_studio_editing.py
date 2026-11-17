@@ -50,7 +50,7 @@ def _timelines(client):
     """The active scenario's keyframes, in the request's shape — which is the
     document's own column shape (api v2 §6.1)."""
     authored = _document(client)["config"]["authored"]
-    return {name: authored[name] for name in ("position", "attitude")}
+    return {name: authored[name] for name in ("position", "attitude", "hard_iron")}
 
 
 def _generators(client):
@@ -74,7 +74,8 @@ def _body(client, section):
     """The body that would leave `section` exactly as it is."""
     return {"timelines": _timelines, "generators": _generators,
             "limits": lambda c: _document(c)["limits"],
-            "location": _location, "metadata": _metadata}[section](client)
+            "location": _location, "metadata": _metadata,
+            "dipoles": lambda c: {"dipoles": []}}[section](client)
 
 
 def _put(client, section, body = None, query = ""):
@@ -382,7 +383,8 @@ def test_switching_the_kinematic_generator_marks_unsaved(clean):
     rest = [[0.0, 0.0, 0.0] for _ in t]
     assert clean.put("/api/scenario/active/timelines",
                      json = {"position": {"t": t, "values": rest},
-                             "attitude": {"t": t, "values": rest}}).status_code == 200
+                             "attitude": {"t": t, "values": rest},
+                             "hard_iron": None}).status_code == 200
     clean.post("/api/scenario/active/save")
 
     generators = _generators(clean)
@@ -440,6 +442,7 @@ def test_the_edits_that_do_not_draw_take_no_query(client, section):
     ("PUT", "/api/scenario/active/limits"),
     ("PUT", "/api/scenario/active/location"),
     ("PUT", "/api/scenario/active/metadata"),
+    ("PUT", "/api/scenario/active/dipoles"),
 ])
 def test_nothing_active_is_409(tmp_path, client, method, path):
     """The body is well formed; it is the missing document that refuses it."""
@@ -449,3 +452,113 @@ def test_nothing_active_is_409(tmp_path, client, method, path):
     response = empty.open(path, method = method, json = body)
     assert response.status_code == 409
     assert response.get_json()["error"] == "no_document"
+
+
+
+# ─── Hard iron: the third timeline ────────────────────────────────────────────
+
+def _with_hard_iron(client):
+    timelines = _timelines(client)
+    end = timelines["position"]["t"][-1]
+    timelines["hard_iron"] = {"t": [0.0, end],
+                              "values": [[0.0, 0.0, 0.0], [20.0, 0.0, -5.0]]}
+    return timelines
+
+
+def test_a_document_without_hard_iron_shows_null(client):
+    assert _document(client)["config"]["authored"]["hard_iron"] is None
+
+
+def test_hard_iron_is_edited_with_the_timelines(client):
+    timelines = _with_hard_iron(client)
+    assert client.put("/api/scenario/active/timelines",
+                      json = timelines).status_code == 200
+    assert _document(client)["config"]["authored"]["hard_iron"] == \
+        timelines["hard_iron"]
+
+
+def test_a_null_hard_iron_removes_it(client):
+    client.put("/api/scenario/active/timelines", json = _with_hard_iron(client))
+    timelines = _timelines(client)
+    timelines["hard_iron"] = None
+    assert client.put("/api/scenario/active/timelines",
+                      json = timelines).status_code == 200
+    assert _document(client)["config"]["authored"]["hard_iron"] is None
+
+
+def test_a_duration_change_moves_all_three_in_one_edit(client):
+    client.put("/api/scenario/active/timelines", json = _with_hard_iron(client))
+    timelines = _timelines(client)
+    for name in ("position", "attitude", "hard_iron"):
+        timelines[name]["t"][-1] = 12.0
+    assert client.put("/api/scenario/active/timelines",
+                      json = timelines).status_code == 200
+    assert _document(client)["config"]["authored"]["hard_iron"]["t"][-1] == 12.0
+
+
+def test_a_hard_iron_that_ends_early_is_422(client):
+    timelines = _with_hard_iron(client)
+    timelines["hard_iron"]["t"][-1] = 1.0
+    response = client.put("/api/scenario/active/timelines", json = timelines)
+    assert response.status_code == 422
+    assert _document(client)["config"]["authored"]["hard_iron"] is None
+
+
+def test_the_hard_iron_key_is_required(client):
+    timelines = _timelines(client)
+    del timelines["hard_iron"]
+    assert client.put("/api/scenario/active/timelines",
+                      json = timelines).status_code == 400
+
+
+
+# ─── Dipoles ──────────────────────────────────────────────────────────────────
+
+MAGNET = {"poles": [[0.05, 0.0, 0.0], [0.15, 0.0, 0.0]],
+          "intensity": 2.0e5, "enabled": True}
+
+
+def test_a_document_without_dipoles_shows_null(client):
+    assert _document(client)["config"]["authored"]["dipoles"] is None
+
+
+def test_dipoles_are_stored_and_returned(client):
+    response = client.put("/api/scenario/active/dipoles", json = {"dipoles": [MAGNET]})
+    assert response.status_code == 200
+    assert response.get_json() == {"dipoles": [MAGNET], "unsaved": True}
+    assert _document(client)["config"]["authored"]["dipoles"] == [MAGNET]
+
+
+def test_an_empty_list_removes_them(client):
+    client.put("/api/scenario/active/dipoles", json = {"dipoles": [MAGNET]})
+    response = client.put("/api/scenario/active/dipoles", json = {"dipoles": []})
+    assert response.get_json()["dipoles"] is None
+    assert _document(client)["config"]["authored"]["dipoles"] is None
+
+
+def test_dipoles_disturb_the_authored_field(client):
+    client.post("/api/profile/active/new")
+    def field():
+        return client.get("/api/scenario/active/trajectory?render=authored") \
+            .get_json()["trajectory"]["magnetic_field"][0]
+    undisturbed = field()
+    client.put("/api/scenario/active/dipoles", json = {"dipoles": [MAGNET]})
+    assert not np.allclose(undisturbed, field())
+
+
+def test_overlapping_poles_are_422(client):
+    overlapping = dict(MAGNET, poles = [[0.0, 0.0, 0.0], [0.001, 0.0, 0.0]])
+    response = client.put("/api/scenario/active/dipoles",
+                          json = {"dipoles": [overlapping]})
+    assert response.status_code == 422
+    assert _document(client)["config"]["authored"]["dipoles"] is None
+
+
+@pytest.mark.parametrize("body", [
+    {"dipoles": [dict(MAGNET, poles = [[0.0, 0.0, 0.0]])]},       # one pole
+    {"dipoles": [dict(MAGNET, colour = "red")]},                  # unknown key
+    {"dipoles": None},                                            # [] removes
+    {},
+])
+def test_malformed_dipoles_are_400(client, body):
+    assert client.put("/api/scenario/active/dipoles", json = body).status_code == 400

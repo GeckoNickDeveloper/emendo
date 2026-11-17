@@ -183,9 +183,14 @@ class ProfileSerializer:
 
     @staticmethod
     def _magnetometer(block: dict) -> MagnetometerConfig:
+        if "hard_iron" in block:
+            raise ConfigurationError(
+                "magnetometer 'hard_iron' is no longer a profile field. Author "
+                "it in the scenario as the timeline config.authored.hard_iron "
+                "(body frame, uT), which may also vary over the run."
+            )
         return MagnetometerConfig(
             **ProfileSerializer._common(block, "magnetometer"),
-            hard_iron = ProfileSerializer._vector(block.get("hard_iron")),
             soft_iron = ProfileSerializer._matrix(block.get("soft_iron")),
         )
 
@@ -238,7 +243,6 @@ class ProfileSerializer:
                 ),
                 "magnetometer": ProfileSerializer._sensor_dict(
                     config.magnetometer,
-                    hard_iron = config.magnetometer.hard_iron,
                     soft_iron = config.magnetometer.soft_iron,
                 ),
             },

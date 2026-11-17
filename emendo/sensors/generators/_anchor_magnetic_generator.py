@@ -102,7 +102,7 @@ class AnchorMagneticGenerator(MagneticGenerator):
         self.in_blackout_zone: bool = bool(result.in_blackout_zone)
         self.in_caution_zone: bool = bool(result.in_caution_zone)
 
-    def magnetic(self, position) -> np.ndarray:
+    def ambient(self, position) -> np.ndarray:
         """
         (N,3) ENU microtesla, broadcast from the single anchor evaluation.
 

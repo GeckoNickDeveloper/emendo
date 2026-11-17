@@ -97,7 +97,8 @@ def test_the_document_shows_every_optional_and_every_noise_field(active):
     for sensor in ("accelerometer", "gyroscope"):
         assert {"saturation", "quantisation_bits", "quantisation_full_scale",
                 "bias"} <= set(config[sensor])
-    assert {"hard_iron", "soft_iron"} <= set(config["magnetometer"])
+    assert "soft_iron" in config["magnetometer"]
+    assert "hard_iron" not in config["magnetometer"]        # the scenario's now
     for sensor in ("accelerometer", "gyroscope", "magnetometer"):
         assert set(config[sensor]["noise"]) == {"kind", *UNSET_NOISE}
 
@@ -205,7 +206,7 @@ def test_documents_emendo_rejects_are_422_and_change_nothing(active, break_it):
     lambda d: d["config"]["gyroscope"].update(bias = [0.0, 0.0]),        # not a triple
     lambda d: d["config"]["magnetometer"].update(soft_iron = [[1.0, 0.0, 0.0]]),
     lambda d: d["config"]["accelerometer"].pop("decimation"),            # required
-    lambda d: d["config"]["accelerometer"].update(hard_iron = [0, 0, 0]),  # magnetometer only
+    lambda d: d["config"]["accelerometer"].update(hard_iron = [0, 0, 0]),  # no sensor has it
     lambda d: d.update(name = "has space"),
 ])
 def test_malformed_documents_are_400(active, break_it):

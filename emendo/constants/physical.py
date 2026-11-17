@@ -197,6 +197,18 @@ class Magnetic:                         # namespace, no instantiation
     SOURCE_UNITS       = "nT"
     SOURCE_FRAME       = "NED"
 
+class Dipoles:                          # namespace, no instantiation
+    """
+    The pole model of a magnetic dipole (ruling of 17 November 2026).
+
+    Each pole is a uniformly charged sphere of fixed volume — a constant, not
+    an authored field. [UNSOURCED, by ruling] 1 cm^3 is the order of a small
+    neodymium magnet.
+    """
+    POLE_VOLUME        = 1.0e-6                 # m^3
+
+    # Identity: POLE_RADIUS == (3 * POLE_VOLUME / (4 * pi)) ** (1/3), ~6.2 mm.
+    POLE_RADIUS        = 0.006203504908994002   # m
 
 class Time:                             # namespace, no instantiation
     """

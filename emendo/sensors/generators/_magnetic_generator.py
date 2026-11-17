@@ -53,9 +53,10 @@ class MagneticGenerator(ABC):
         self.config: GeneratorConfig = config
 
     @abstractmethod
-    def magnetic(self, position) -> np.ndarray:
+    def ambient(self, position) -> np.ndarray:
         """
-        (N,3) ENU microtesla, given (N,3) ENU position in metres.
+        (N,3) ENU microtesla, given (N,3) ENU position in metres: the Earth's
+        field alone, without the scenario's dipoles.
 
         The default implementation evaluates ONCE at data.anchor and broadcasts,
         on the same local-tangent-plane grounds as §5.7's anchor-fixed gravity:
@@ -64,3 +65,30 @@ class MagneticGenerator(ABC):
         position anyway so a position-varying implementation is a new class
         rather than a new interface.
         """
+
+    def disturbance(self, position) -> np.ndarray | None:
+        """
+        (N,3) ENU microtesla from every ENABLED dipole, or None when the
+        scenario declares none. Declared but all disabled is zeros, not None:
+        the scenario does have disturbances, they are switched off.
+        """
+        if not self.data.dipoles:
+            return None
+        position = np.atleast_2d(np.asarray(position, dtype = float))
+        total = np.zeros((position.shape[0], 3))
+        for dipole in self.data.dipoles:
+            if dipole.enabled:
+                total += dipole.field(position)
+        return total
+
+    def magnetic(self, position) -> np.ndarray:
+        """
+        (N,3) ENU microtesla: the ambient field plus the enabled dipoles.
+
+        A PURE MAP OF POSITION (ruling): no time, no seed. Without dipoles it
+        is the ambient field itself, untouched, so a scenario without them
+        produces the arrays it produced before they existed.
+        """
+        ambient = self.ambient(position)
+        disturbance = self.disturbance(position)
+        return ambient if disturbance is None else ambient + disturbance

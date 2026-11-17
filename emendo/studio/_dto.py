@@ -69,10 +69,14 @@ class Timeline(_Body):
 
 
 class Timelines(_Body):
-    """Both timelines at once: they must end together, so changing the duration
-    is one atomic edit rather than an invalid intermediate state."""
+    """Every timeline at once: they must end together, so changing the duration
+    is one atomic edit rather than an invalid intermediate state.
+
+    `hard_iron` is required like the others and null when the scenario has
+    none; its values are body-frame uT triples."""
     position: Timeline
     attitude: Timeline
+    hard_iron: Timeline | None
 
 
 class Endpoints(_Body):
@@ -121,6 +125,17 @@ class Location(_Body):
     anchor: Triple                          # lat deg, lon deg, alt m
     date: float                             # decimal year
 
+class Dipole(_Body):
+    """One dipole: poles [north, south] as ENU points (m), one pole's surface
+    field (uT), on or off for the whole run. Everything else is emendo's (422)."""
+    poles: tuple[Triple, Triple]
+    intensity: float
+    enabled: bool
+
+
+class Dipoles(_Body):
+    """Every dipole at once; the list REPLACES the stored one, [] removes them."""
+    dipoles: list[Dipole]
 
 class Metadata(_Body):
     """`name` is the file name the document will be saved under, so the
@@ -202,7 +217,6 @@ class Gyroscope(InertialSensor):
     bias_limit: float | None = None
 
 class Magnetometer(_Sensor):
-    hard_iron: Triple | None = None
     soft_iron: tuple[Triple, Triple, Triple] | None = None
 
 
