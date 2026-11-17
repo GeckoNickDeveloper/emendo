@@ -220,3 +220,74 @@ def test_put_with_nothing_active_is_409(client):
     response = client.put("/api/profile/active", json = _templates.profile())
     assert response.status_code == 409
     assert response.get_json()["error"] == "no_document"
+
+
+
+# ─── C7: compound noise and gyroscope drift ───────────────────────────────────
+
+PINK = {"kind": "pink", "density": 2e-3, "f_ref": 1.0, "f_low": 0.05, "f_high": 9.0}
+
+
+def _compound(active):
+    document = _document(active)
+    accelerometer = document["config"]["accelerometer"]
+    accelerometer["noises"] = [accelerometer["noise"], PINK]
+    accelerometer["noise"] = None
+    return document
+
+
+def test_a_compound_put_keeps_each_components_own_fields(active):
+    assert active.put("/api/profile/active", json = _compound(active)).status_code == 200
+    accelerometer = _document(active)["config"]["accelerometer"]
+    assert accelerometer["noise"] is None
+    assert accelerometer["noises"][1] == {**UNSET_NOISE, "kind": "pink",
+                                          "density": 2e-3, "f_ref": 1.0,
+                                          "f_low": 0.05}
+
+
+def test_the_view_fills_every_component_and_the_unused_key(active):
+    active.put("/api/profile/active", json = _compound(active))
+    config = _document(active)["config"]
+    for component in config["accelerometer"]["noises"]:
+        assert set(component) == {"kind", *UNSET_NOISE}
+    assert config["gyroscope"]["noises"] is None
+
+
+def test_a_compound_document_sent_back_unchanged_round_trips(active):
+    active.put("/api/profile/active", json = _compound(active))
+    document = _document(active)
+    assert active.put("/api/profile/active", json = document).status_code == 200
+    assert _document(active) == document
+
+
+def test_the_gyroscope_drift_is_edited_and_shown(active):
+    document = _document(active)
+    assert document["config"]["gyroscope"]["bias_drift"] is None
+    assert document["config"]["gyroscope"]["bias_limit"] is None
+    document["config"]["gyroscope"]["bias_drift"] = [1e-4, 0.0, 0.0]
+    document["config"]["gyroscope"]["bias_limit"] = 0.05
+    assert active.put("/api/profile/active", json = document).status_code == 200
+    gyroscope = _document(active)["config"]["gyroscope"]
+    assert gyroscope["bias_drift"] == [1e-4, 0.0, 0.0]
+    assert gyroscope["bias_limit"] == 0.05
+
+
+@pytest.mark.parametrize("break_it", [
+    lambda d: d["config"]["accelerometer"].update(noises = [PINK, PINK]),   # both keys
+    lambda d: d["config"]["accelerometer"].update(noise = None),            # neither
+    lambda d: d["config"]["accelerometer"].update(noise = None,
+                                                  noises = [PINK]),         # one
+    lambda d: d["config"]["gyroscope"].update(bias_limit = 0.1),            # no drift
+])
+def test_compound_and_drift_documents_emendo_rejects_are_422(active, break_it):
+    document = _document(active)
+    break_it(document)
+    response = active.put("/api/profile/active", json = document)
+    assert response.status_code == 422
+    assert response.get_json()["error"] == "invalid_document"
+
+
+def test_drift_is_gyroscope_only(active):
+    document = _document(active)
+    document["config"]["accelerometer"]["bias_drift"] = [0.0, 0.0, 0.0]
+    assert active.put("/api/profile/active", json = document).status_code == 400

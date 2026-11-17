@@ -120,8 +120,8 @@ def test_enums_declare_options(owner, field):
 @pytest.mark.parametrize("owner,field", every_field(),
                          ids=lambda v: v if isinstance(v, str) else v["name"])
 def test_only_refs_carry_a_target(owner, field):
-    """`target` is meaningful for a ref and must be null otherwise."""
-    if field["type"] != "ref":
+    """`target` is meaningful for a ref or a ref_list and must be null otherwise."""
+    if field["type"] not in ("ref", "ref_list"):
         assert field["target"] is None, f"{owner}.{field['name']}"
 
 
@@ -150,7 +150,8 @@ def test_every_ref_target_is_describable():
     dangling = []
     for owner in DESCRIBED:
         for field in Capabilities.describe(owner)["fields"]:
-            if field["type"] == "ref" and field["target"] not in DESCRIBED:
+            if (field["type"] in ("ref", "ref_list")
+                    and field["target"] not in DESCRIBED):
                 dangling.append(f"{owner}.{field['name']} -> {field['target']}")
     assert not dangling, f"refs to undescribed types: {dangling}"
 
@@ -737,3 +738,30 @@ def test_an_editor_can_be_built_without_knowing_any_names():
 
     assert widgets
     assert {widget[0] for widget in widgets} <= set(TYPES)
+
+
+
+# ═══ C7: compound noise and gyroscope drift ════════════════════════════════════
+
+@pytest.mark.parametrize("owner", ["AccelerometerConfig", "GyroscopeConfig",
+                                   "MagnetometerConfig"])
+def test_every_sensor_offers_noise_and_noises(owner):
+    described = by_name(Capabilities.describe(owner))
+    assert described["noise"]["type"] == "ref"
+    assert described["noises"]["type"] == "ref_list"
+    assert described["noise"]["target"] == described["noises"]["target"]
+    assert described["noises"]["target"] in DESCRIBED
+    assert not described["noise"]["required"]
+    assert not described["noises"]["required"]
+
+
+def test_only_the_gyroscope_drifts():
+    gyroscope = by_name(Capabilities.describe("GyroscopeConfig"))
+    assert gyroscope["bias_drift"]["range"] == list(
+        ranges.SensorRanges.GYRO_BIAS_DRIFT)
+    assert gyroscope["bias_drift"]["shape"] == [3]
+    assert gyroscope["bias_limit"]["range"] == list(
+        ranges.SensorRanges.GYRO_BIAS_LIMIT)
+    for owner in ("AccelerometerConfig", "MagnetometerConfig"):
+        described = by_name(Capabilities.describe(owner))
+        assert "bias_drift" not in described and "bias_limit" not in described

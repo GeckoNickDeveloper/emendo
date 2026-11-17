@@ -64,7 +64,7 @@ from importlib import metadata
 #: through. `np.ndarray | None` says nothing about whether a 3-slider triple or
 #: a 3x3 grid is wanted.
 TYPES = ("float", "int", "bool", "string", "enum", "vector", "matrix",
-         "timeline", "ref")
+         "timeline", "ref", "ref_list")
 
 
 
@@ -329,9 +329,16 @@ class Capabilities:
 
         "noise": dict(
             type="ref",
-            description="The channel's noise process. Never absent — a "
-                        "noiseless channel declares the 'silent' kind, which "
-                        "is a different claim from leaving it unspecified."),
+            description="The channel's noise process. Exactly one of noise "
+                        "and noises is set — a noiseless channel declares the "
+                        "'silent' kind, which is a different claim from "
+                        "leaving it unspecified."),
+        "noises": dict(
+            type="ref_list",
+            description="A compound noise: at least two processes whose "
+                        "realizations add (pink plus white, say). Exactly one "
+                        "of noise and noises is set; 'silent' cannot be a "
+                        "component."),
         "saturation": dict(
             type="float", unit="@channel", range="@saturation",
             description="Symmetric clipping limit. Samples beyond it are "
@@ -355,6 +362,15 @@ class Capabilities:
         "bias": dict(
             type="vector", shape=(3,), unit="@channel", range="@bias",
             description="Constant per-axis offset."),
+        "bias_drift": dict(
+            type="vector", shape=(3,), unit="rad/s^2", range="GYRO_BIAS_DRIFT",
+            description="Deterministic per-axis drift of the bias from the "
+                        "start of the run: bias + bias_drift * t."),
+        "bias_limit": dict(
+            type="float", unit="rad/s", range="GYRO_BIAS_LIMIT",
+            description="Per-axis ceiling on the drifting bias's magnitude. "
+                        "Requires bias_drift, and may not be below the "
+                        "constant bias."),
         "hard_iron": dict(
             type="vector", shape=(3,), unit="uT", range="HARD_IRON",
             description="Additive offset from a permanently magnetised object "
@@ -553,7 +569,7 @@ class Capabilities:
                     or str(spec.get("range", "") or "").startswith("@"),
             }
 
-            if spec["type"] == "ref":
+            if spec["type"] in ("ref", "ref_list"):
                 descriptor["target"] = Capabilities._target(
                     hints.get(field.name), registry)
 
@@ -566,12 +582,15 @@ class Capabilities:
         """
         Which described class a ref points at.
 
-        Strips Optional, then matches against the registry by identity. An
+        Strips Optional and one container level (tuple[X, ...] for a
+        ref_list), then matches against the registry by identity. An
         annotation naming an undescribed class returns None rather than
         guessing — studio then knows the field exists and that it has nothing
         to fetch.
         """
-        candidates = typing.get_args(annotation) or (annotation,)
+        candidates = []
+        for candidate in typing.get_args(annotation) or (annotation,):
+            candidates += [candidate, *typing.get_args(candidate)]
         for candidate in candidates:
             for name, described in registry.items():
                 if candidate is described:

@@ -1,8 +1,9 @@
 """
 Per-sensor instrument declaration.
 
-WHAT A SENSOR DECLARES (§4.3, §8.2): one noise process, an optional saturation
-limit, an optional quantiser, and its own decimation factor. Everything here is
+WHAT A SENSOR DECLARES (§4.3, §8.2): one noise process (`noise`) or a sum of
+several (`noises`, C7), an optional saturation limit, an optional quantiser,
+and its own decimation factor. Everything here is
 a property of the INSTRUMENT, not of the scenario — which is what makes a
 profile reusable across scenarios (§0.1).
 
@@ -31,9 +32,17 @@ class SensorConfig:
     """
     Base declaration. Not constructible — see the guard.
 
-    NOISE IS NEVER None (§8.4.1). A noiseless channel declares
-    SilentNoiseConfig, which is a different claim from "unspecified" and is what
-    makes §13.6's ideal profile explicit rather than a set of absences.
+    NOISE IS NEVER ABSENT (§8.4.1). Exactly one of `noise` and `noises` is
+    set. A noiseless channel declares SilentNoiseConfig as `noise`, which is a
+    different claim from "unspecified" and is what makes §13.6's ideal profile
+    explicit rather than a set of absences.
+
+    TWO FIELDS, NOT ONE POLYMORPHIC ONE (C7). `noise` is one process, with the
+    seed path every existing profile already has. `noises` is a COMPOUND: at
+    least two processes whose realizations add (pink + white, say), each drawn
+    from its own child stream. Keeping them apart means a profile never
+    changes its arrays by being rewritten in the other form, and a list of one
+    — which would — cannot be written at all.
     """
 
     #: Which channel this sensor measures. Keys conventions.Channels.ALL,
@@ -51,7 +60,9 @@ class SensorConfig:
     #: AccelerometerConfig claim to be a gyroscope.
     CHANNEL: ClassVar[str] = ""
 
-    noise: NoiseConfig
+    noise: NoiseConfig | None = None
+    noises: tuple[NoiseConfig, ...] | None = None
+
     saturation: float | None = None        # symmetric, channel units
     decimation: int = 1                    # §8.6 per-device rate divisor
 
@@ -141,6 +152,8 @@ class SensorConfig:
 
     def _check_noise(self):
         """
+        Exactly one of `noise` and `noises`; then each component's density.
+
         Density is channel-keyed, and a NoiseConfig does not know its channel —
         it is a field of this class, and THIS class is what determines the unit.
         So the density range check cannot live in NoiseConfig.__post_init__ and
@@ -150,18 +163,51 @@ class SensorConfig:
         (silent) simply has nothing to check, and a future kind gains the check
         for free.
         """
-        names = {f.name for f in fields(self.noise)}
-        if "density" not in names:
-            return
-
-        low, high = ranges.NoiseRanges.DENSITY[self.CHANNEL]
-        if not (low <= self.noise.density <= high):
+        if (self.noise is None) == (self.noises is None):
             raise ConfigurationError(
-                f"{self.CHANNEL} noise density {self.noise.density} outside "
-                f"[{low}, {high}] {conventions.Units.NOISE_DENSITY[self.CHANNEL]}"
+                f"{self.CHANNEL} declares "
+                f"{'both' if self.noise is not None else 'neither'} 'noise' "
+                f"and 'noises'; exactly one is required (a noiseless channel "
+                f"declares the 'silent' kind)"
             )
 
+        if self.noises is not None:
+            minimum = ranges.NoiseRanges.MIN_COMPONENTS
+            if not isinstance(self.noises, tuple) or len(self.noises) < minimum:
+                raise ConfigurationError(
+                    f"{self.CHANNEL} 'noises' must be a tuple of at least "
+                    f"{minimum} processes; a single process is 'noise'"
+                )
+            for component in self.noises:
+                if not isinstance(component, NoiseConfig):
+                    raise ConfigurationError(
+                        f"{self.CHANNEL} 'noises' holds "
+                        f"{type(component).__name__}, not a NoiseConfig"
+                    )
+                if not any(f.name == "density" for f in fields(component)):
+                    raise ConfigurationError(
+                        f"{self.CHANNEL} 'noises' holds a "
+                        f"{type(component).__name__}: a compound sums processes, "
+                        f"and one without a density adds nothing"
+                    )
+
+        low, high = ranges.NoiseRanges.DENSITY[self.CHANNEL]
+        for component in self.components:
+            if not any(f.name == "density" for f in fields(component)):
+                continue
+            if not (low <= component.density <= high):
+                raise ConfigurationError(
+                    f"{self.CHANNEL} noise density {component.density} outside "
+                    f"[{low}, {high}] "
+                    f"{conventions.Units.NOISE_DENSITY[self.CHANNEL]}"
+                )
+
     # ── Derived ───────────────────────────────────────────────────────────────
+
+    @property
+    def components(self) -> tuple[NoiseConfig, ...]:
+        """Every declared process: (noise,) or noises. Never empty."""
+        return (self.noise,) if self.noise is not None else tuple(self.noises)
 
     @property
     def full_scale(self) -> float | None:

@@ -34,7 +34,9 @@ from emendo.sensors import (
 from emendo.sensors.devices import (
     Accelerometer, DeviceMeasurement, Gyroscope, Magnetometer,
 )
-from emendo.sensors.noises import SilentNoiseConfig, WhiteNoiseConfig
+from emendo.sensors.noises import (
+    NoiseRegistry, PinkNoiseConfig, SilentNoiseConfig, WhiteNoiseConfig,
+)
 
 
 N = 512
@@ -511,3 +513,131 @@ def test_accelerometer_saturation_below_one_g_rejected():
     """
     with pytest.raises(ConfigurationError, match="below one g"):
         silent_accel(saturation=physical.Gravity.NOMINAL - 0.1)
+
+
+
+# ═══ C7: compound noise ════════════════════════════════════════════════════════
+
+WHITE = WhiteNoiseConfig(density=1e-3)
+PINK = PinkNoiseConfig(density=2e-3, f_ref=1.0, f_low=0.05)
+WHITE_NOISE = NoiseRegistry.create(WHITE)
+
+
+def test_a_compound_is_the_sum_of_its_components_streams():
+    """
+    One child per process, in declaration order, each spawning its own three
+    axes. Every stage after the noise is linear here (no offsets, no
+    saturation, no quantiser, no filter), so the compound reading is exactly
+    the sum of each component measured alone from its child seed.
+    """
+    compound = Accelerometer(AccelerometerConfig(noises=(WHITE, PINK)),
+                             sampling(aliasing=True))
+    out = compound.measure(np.zeros((N, 3)), grid(), seeds()).values
+
+    children = seeds().spawn(2)
+    parts = [Accelerometer(AccelerometerConfig(noise=component),
+                           sampling(aliasing=True))
+             .measure(np.zeros((N, 3)), grid(), child).values
+             for component, child in zip((WHITE, PINK), children)]
+    np.testing.assert_allclose(out, parts[0] + parts[1], rtol=0, atol=1e-15)
+
+
+def test_a_compound_adds_power():
+    """Independent processes: variances add, to sampling error."""
+    n = 1 << 16
+    alone = Accelerometer(AccelerometerConfig(noise=WHITE),
+                          sampling(aliasing=True))
+    both = Accelerometer(AccelerometerConfig(noises=(WHITE, WHITE)),
+                         sampling(aliasing=True))
+    single = alone.measure(np.zeros((n, 3)), grid(n), seeds()).values.var()
+    double = both.measure(np.zeros((n, 3)), grid(n), seeds()).values.var()
+    assert double == pytest.approx(2.0 * single, rel=0.05)
+
+
+def test_the_single_noise_path_is_unchanged():
+    """`noise` draws straight from the device seed, as before compounds."""
+    device = Accelerometer(AccelerometerConfig(noise=WHITE), sampling(aliasing=True))
+    out = device.measure(np.zeros((N, 3)), grid(), seeds()).values
+    axes = seeds().spawn(3)
+    expected = np.stack([WHITE_NOISE.generate(N, 400.0, np.random.default_rng(axis))
+                         for axis in axes], axis=-1)[::4]
+    np.testing.assert_array_equal(out, expected)
+
+
+@pytest.mark.parametrize("arguments, message", [
+    (dict(), "neither"),
+    (dict(noise=WHITE, noises=(WHITE, PINK)), "both"),
+    (dict(noises=(WHITE,)), "at least 2"),
+    (dict(noises=[WHITE, PINK]), "tuple"),
+    (dict(noises=(WHITE, SilentNoiseConfig())), "adds nothing"),
+    (dict(noises=(WHITE, WhiteNoiseConfig(density=1.0))), "density"),
+])
+def test_compound_declarations_that_are_refused(arguments, message):
+    with pytest.raises(ConfigurationError, match=message):
+        AccelerometerConfig(**arguments)
+
+
+def test_every_component_is_checked_against_nyquist():
+    late = PinkNoiseConfig(density=1e-3, f_ref=5000.0, f_low=0.1)
+    config = AccelerometerConfig(noises=(WHITE, late))
+    with pytest.raises(ValueError, match="oversampled Nyquist"):
+        Accelerometer(config, sampling(frequency=100.0, oversampling=2))
+
+
+# ═══ C7: gyroscope bias drift ══════════════════════════════════════════════════
+
+def drifting(**kw):
+    return Gyroscope(GyroscopeConfig(noise=SilentNoiseConfig(), **kw),
+                     sampling(aliasing=True))
+
+
+def test_drift_is_a_ramp_from_the_start_of_the_run():
+    bias = np.array([0.01, 0.0, -0.02])
+    drift = np.array([1e-4, -2e-4, 0.0])
+    out = drifting(bias=bias, bias_drift=drift).measure(
+        np.zeros((N, 3)), grid(), seeds())
+    np.testing.assert_allclose(out.values, bias + np.outer(out.t, drift),
+                               rtol=0, atol=1e-15)
+
+
+def test_drift_without_a_constant_bias_starts_at_zero():
+    drift = np.array([1e-4, 0.0, 0.0])
+    out = drifting(bias_drift=drift).measure(np.zeros((N, 3)), grid(), seeds())
+    np.testing.assert_array_equal(out.values[0], np.zeros(3))
+    np.testing.assert_allclose(out.values[:, 0], 1e-4 * out.t, rtol=0, atol=1e-15)
+
+
+def test_the_limit_stops_the_drift_on_every_axis():
+    drift = np.array([1e-3, -1e-3, 5e-4])
+    t = np.arange(N) / 0.4                        # a long run: 0 .. ~1277 s
+    out = drifting(bias_drift=drift, bias_limit=0.2).measure(
+        np.zeros((N, 3)), t, seeds())
+    expected = np.clip(np.outer(out.t, drift), -0.2, 0.2)
+    np.testing.assert_allclose(out.values, expected, rtol=0, atol=1e-15)
+    assert np.abs(out.values).max() == pytest.approx(0.2)
+
+
+def test_drift_is_deterministic():
+    device = drifting(bias_drift=np.array([1e-4, 1e-4, 1e-4]))
+    a = device.measure(np.zeros((N, 3)), grid(), seeds(1)).values
+    b = device.measure(np.zeros((N, 3)), grid(), seeds(2)).values
+    np.testing.assert_array_equal(a, b)
+
+
+def test_a_constant_bias_reads_as_before():
+    bias = np.array([0.01, 0.0, -0.02])
+    out = drifting(bias=bias).measure(np.zeros((N, 3)), grid(), seeds())
+    np.testing.assert_array_equal(out.values, np.tile(bias, (N // 4, 1)))
+
+
+@pytest.mark.parametrize("arguments, message", [
+    (dict(bias_drift=np.zeros(2)), r"\(3,\)"),
+    (dict(bias_drift=np.array([2e-3, 0.0, 0.0])), "bias_drift"),
+    (dict(bias_drift=np.zeros(3), bias_limit=2.0), "bias_limit"),
+    (dict(bias_limit=0.1), "without bias_drift"),
+    (dict(bias=np.array([0.3, 0.0, 0.0]), bias_drift=np.zeros(3),
+          bias_limit=0.2), "exceeds bias_limit"),
+])
+def test_drift_declarations_that_are_refused(arguments, message):
+    with pytest.raises(ConfigurationError, match=message):
+        GyroscopeConfig(noise=SilentNoiseConfig(), **arguments)

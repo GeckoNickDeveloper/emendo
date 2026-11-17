@@ -18,7 +18,7 @@ class Accelerometer(Device[AccelerometerConfig]):
     know or care about gravity.
     """
 
-    def _apply_offsets(self, x: np.ndarray) -> np.ndarray:
+    def _apply_offsets(self, x: np.ndarray, t: np.ndarray) -> np.ndarray:
         """
         Constant per-axis bias.
 

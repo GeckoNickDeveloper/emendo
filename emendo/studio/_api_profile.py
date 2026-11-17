@@ -44,16 +44,23 @@ def file_form(body: dto.Profile) -> dict:
     """
     data = body.model_dump(exclude_none = True)
     for sensor in SENSORS:
-        noise = data["config"][sensor]["noise"]
-        try:
-            fields = NoiseRegistry.required_fields(noise["kind"])
-        except KeyError:            # unknown kind: emendo's 422 will name it
-            continue
-        data["config"][sensor]["noise"] = {
-            "kind": noise["kind"],
-            **{name: noise[name] for name in fields if name in noise},
-        }
+        block = data["config"][sensor]
+        if "noise" in block:
+            block["noise"] = _own_fields(block["noise"])
+        if "noises" in block:
+            block["noises"] = [_own_fields(noise) for noise in block["noises"]]
     return data
+
+
+def _own_fields(noise: dict) -> dict:
+    """One noise block with only its kind's own fields. An unknown kind is
+    left as it is, for emendo's 422 to name."""
+    try:
+        fields = NoiseRegistry.required_fields(noise["kind"])
+    except KeyError:
+        return noise
+    return {"kind": noise["kind"],
+            **{name: noise[name] for name in fields if name in noise}}
 
 
 def _put():

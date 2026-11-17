@@ -12,9 +12,10 @@ may be. The second matters more than it looks — with reflection alone, a typo
 like "densty" reads as a MISSING density plus an unnoticed extra key, and the
 resulting profile quietly does not do what the author wrote.
 
-ONE NOISE OBJECT PER CHANNEL (§0.1), not a list. A channel needing white plus
-pink is not two declarations; it is a kind that does not exist yet, and adding
-it means writing a Noise class.
+ONE NOISE OBJECT, OR A COMPOUND (C7). `noise` is one process; `noises` is a
+list of at least two whose realizations add (white plus pink, say). Exactly one
+of the two keys is present; SensorConfig enforces it, this only reads what is
+there.
 """
 
 # Imports
@@ -146,8 +147,17 @@ class ProfileSerializer:
     @staticmethod
     def _common(block: dict, channel: str) -> dict:
         """Fields every SensorConfig subclass shares."""
+        noises = block.get("noises")
+        if noises is not None and not isinstance(noises, list):
+            raise ConfigurationError(
+                f"{channel} 'noises' must be a list of noise blocks"
+            )
         return {
-            "noise": ProfileSerializer._noise(block["noise"], channel),
+            "noise": (None if block.get("noise") is None
+                      else ProfileSerializer._noise(block["noise"], channel)),
+            "noises": (None if noises is None else tuple(
+                ProfileSerializer._noise(component, channel)
+                for component in noises)),
             "saturation": block.get("saturation"),
             "decimation": int(block.get("decimation", 1)),
             "quantisation_bits": block.get("quantisation_bits"),
@@ -163,9 +173,12 @@ class ProfileSerializer:
 
     @staticmethod
     def _gyroscope(block: dict) -> GyroscopeConfig:
+        limit = block.get("bias_limit")
         return GyroscopeConfig(
             **ProfileSerializer._common(block, "gyroscope"),
             bias = ProfileSerializer._vector(block.get("bias")),
+            bias_drift = ProfileSerializer._vector(block.get("bias_drift")),
+            bias_limit = None if limit is None else float(limit),
         )
 
     @staticmethod
@@ -220,6 +233,8 @@ class ProfileSerializer:
                 ),
                 "gyroscope": ProfileSerializer._sensor_dict(
                     config.gyroscope, bias = config.gyroscope.bias,
+                    bias_drift = config.gyroscope.bias_drift,
+                    bias_limit = config.gyroscope.bias_limit,
                 ),
                 "magnetometer": ProfileSerializer._sensor_dict(
                     config.magnetometer,
@@ -236,10 +251,12 @@ class ProfileSerializer:
         the same thing to the reader, and a file without five nulls in each
         sensor block is one a human can scan.
         """
-        block = {
-            "noise": ProfileSerializer._noise_dict(sensor.noise),
-            "decimation": sensor.decimation,
-        }
+        if sensor.noise is not None:
+            block = {"noise": ProfileSerializer._noise_dict(sensor.noise)}
+        else:
+            block = {"noises": [ProfileSerializer._noise_dict(component)
+                                for component in sensor.noises]}
+        block["decimation"] = sensor.decimation
 
         if sensor.saturation is not None:
             block["saturation"] = float(sensor.saturation)
@@ -249,8 +266,10 @@ class ProfileSerializer:
             block["quantisation_full_scale"] = float(sensor.quantisation_full_scale)
 
         for name, value in extras.items():
-            if value is not None:
-                block[name] = value.tolist()
+            if value is None:
+                continue
+            block[name] = (value.tolist() if hasattr(value, "tolist")
+                           else float(value))
 
         return block
 

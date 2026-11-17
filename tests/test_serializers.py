@@ -526,3 +526,54 @@ def test_sampling_defaults_apply():
     assert profile.config.sampling.oversampling == 1
     assert profile.config.sampling.aliasing is False
     assert profile.config.sampling.filter_order == 4
+
+
+
+# ═══ C7: compound noise and gyroscope drift ════════════════════════════════════
+
+def _compound() -> dict:
+    data = profile_dict()
+    accelerometer = data["config"]["accelerometer"]
+    accelerometer["noises"] = [accelerometer.pop("noise"),
+                               {"kind": "pink", "density": 2e-3,
+                                "f_ref": 1.0, "f_low": 0.05}]
+    data["config"]["gyroscope"]["bias_drift"] = [1e-4, 0.0, -1e-4]
+    data["config"]["gyroscope"]["bias_limit"] = 0.05
+    return data
+
+
+def test_a_compound_and_a_drift_round_trip():
+    original = ProfileSerializer.from_dict(_compound())
+    written = ProfileSerializer.to_dict(original)
+    assert written["config"]["accelerometer"]["noises"] == \
+        _compound()["config"]["accelerometer"]["noises"]
+    assert "noise" not in written["config"]["accelerometer"]
+    assert written["config"]["gyroscope"]["bias_drift"] == [1e-4, 0.0, -1e-4]
+    assert written["config"]["gyroscope"]["bias_limit"] == 0.05
+    again = ProfileSerializer.from_dict(json.loads(json.dumps(written)))
+    assert ProfileSerializer.to_dict(again) == written
+
+
+def test_a_single_noise_is_written_as_noise():
+    written = ProfileSerializer.to_dict(ProfileSerializer.from_dict(profile_dict()))
+    assert "noise" in written["config"]["accelerometer"]
+    assert "noises" not in written["config"]["accelerometer"]
+
+
+def test_unset_drift_is_omitted():
+    written = ProfileSerializer.to_dict(ProfileSerializer.from_dict(profile_dict()))
+    assert "bias_drift" not in written["config"]["gyroscope"]
+    assert "bias_limit" not in written["config"]["gyroscope"]
+
+
+@pytest.mark.parametrize("break_it, message", [
+    (lambda c: c["accelerometer"].update(noise={"kind": "white", "density": 1e-3}),
+     "both"),
+    (lambda c: c["accelerometer"].update(noises={"kind": "white"}), "list"),
+    (lambda c: c["accelerometer"]["noises"][1].update(densty=1.0), "densty"),
+])
+def test_compound_files_that_are_refused(break_it, message):
+    data = _compound()
+    break_it(data["config"])
+    with pytest.raises(ConfigurationError, match=message):
+        ProfileSerializer.from_dict(data)

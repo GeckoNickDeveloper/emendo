@@ -45,16 +45,23 @@ def _fill(data: dict, model: type[BaseModel]) -> dict:
     for name, field in model.model_fields.items():
         value = data.get(name)
         sub = _submodel(field.annotation)
-        out[name] = _fill(value, sub) if sub and isinstance(value, dict) else value
+        if sub and isinstance(value, dict):
+            value = _fill(value, sub)
+        elif sub and isinstance(value, list):        # noises: each one filled
+            value = [_fill(item, sub) if isinstance(item, dict) else item
+                     for item in value]
+        out[name] = value
     out.update({key: value for key, value in data.items() if key not in out})
     return out
 
 
 def _submodel(annotation) -> type[BaseModel] | None:
-    """The BaseModel inside an annotation such as `Zone | None`, if any."""
+    """The BaseModel inside an annotation such as `Zone | None` or
+    `list[Noise] | None`, if any."""
     candidates = typing.get_args(annotation) \
         if isinstance(annotation, types.UnionType) else (annotation,)
     for candidate in candidates:
-        if isinstance(candidate, type) and issubclass(candidate, BaseModel):
-            return candidate
+        for inner in (candidate, *typing.get_args(candidate)):
+            if isinstance(inner, type) and issubclass(inner, BaseModel):
+                return inner
     return None

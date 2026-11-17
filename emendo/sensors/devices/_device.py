@@ -97,9 +97,12 @@ class Device[TConfig: SensorConfig](ABC):
         self.config: TConfig = config
         self.sampling: SamplingConfig = sampling
 
-        # ONE Noise object, THREE streams (§8.7). The config is per-device; the
-        # rng is per-axis and arrives per call.
-        self.noise: Noise = NoiseRegistry.create(config.noise)
+        # ONE Noise object per declared process, THREE streams each (§8.7).
+        # The config is per-device; the rng is per-axis and arrives per call.
+        # A compound (`noises`, C7) holds several; `noise` holds one.
+        self.noises: tuple[Noise, ...] = tuple(
+            NoiseRegistry.create(component) for component in config.components
+        )
 
         # f_ref <= oversampled Nyquist. THE VALIDATION THAT CROSSES A CONFIG
         # BOUNDARY: it needs both the NoiseConfig and the SamplingConfig, and a
@@ -108,13 +111,14 @@ class Device[TConfig: SensorConfig](ABC):
         # shape — NoiseConfig.__post_init__ is therefore NOT the complete
         # statement of noise validity.
         nyquist = self.oversampled_rate / 2.0
-        f_ref = getattr(config.noise, "f_ref", None)
-        if f_ref is not None and f_ref > nyquist:
-            raise ValueError(
-                f"{config.CHANNEL} noise f_ref {f_ref} Hz exceeds the "
-                f"oversampled Nyquist {nyquist} Hz. Either lower f_ref or raise "
-                f"sampling.oversampling."
-            )
+        for component in config.components:
+            f_ref = getattr(component, "f_ref", None)
+            if f_ref is not None and f_ref > nyquist:
+                raise ValueError(
+                    f"{config.CHANNEL} noise f_ref {f_ref} Hz exceeds the "
+                    f"oversampled Nyquist {nyquist} Hz. Either lower f_ref or "
+                    f"raise sampling.oversampling."
+                )
 
         self._sos: np.ndarray | None = None
 
@@ -148,9 +152,12 @@ class Device[TConfig: SensorConfig](ABC):
     # ── Subclass hooks ────────────────────────────────────────────────────────
 
     @abstractmethod
-    def _apply_offsets(self, x: np.ndarray) -> np.ndarray:
+    def _apply_offsets(self, x: np.ndarray, t: np.ndarray) -> np.ndarray:
         """
-        LINEAR instrument errors. (M,3) -> (M,3).
+        LINEAR instrument errors. (M,3) -> (M,3), on the oversampled grid t.
+
+        t is here for errors that change over the run (the gyroscope's bias
+        drift, C7); a constant offset ignores it.
 
         Bias for the inertial sensors; soft iron then hard iron for the
         magnetometer. Linear means the stage is a matrix and a vector, which is
@@ -188,11 +195,25 @@ class Device[TConfig: SensorConfig](ABC):
         stream correlates the axes, producing data whose magnitudes and spectra
         are all correct and whose tilt an estimator resolves suspiciously well.
         DEFECTS.md D23, one level down.
+
+        A COMPOUND (`noises`, C7) adds a level: one child per process, in
+        declaration order, each spawning its own three axes; the realizations
+        add. A single `noise` keeps the path above exactly, so every profile
+        written before compounds existed reproduces its arrays bit for bit.
         """
+        if self.config.noise is not None:
+            return self._realize(self.noises[0], n, seeds)
+        total = np.zeros((n, 3))
+        for noise, child in zip(self.noises, seeds.spawn(len(self.noises))):
+            total += self._realize(noise, n, child)
+        return total
+
+    def _realize(self, noise: Noise, n: int, seeds) -> np.ndarray:
+        """(n,3): one process, three per-axis streams spawned from seeds."""
         children = seeds.spawn(3)
         return np.stack(
-            [self.noise.generate(n, self.oversampled_rate,
-                                 np.random.default_rng(child))
+            [noise.generate(n, self.oversampled_rate,
+                            np.random.default_rng(child))
              for child in children],
             axis = -1,
         )
@@ -353,7 +374,7 @@ class Device[TConfig: SensorConfig](ABC):
         t = np.asarray(t, dtype = float)
 
         x = x + self._noise(x.shape[0], seeds)            # 2
-        x = self._apply_offsets(x)                        # 3
+        x = self._apply_offsets(x, t)                     # 3
         x, clipped = self._saturate(x)                    # 4
         x = self._apply_nonlinear(x)                      # 5
 

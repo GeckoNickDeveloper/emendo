@@ -165,6 +165,14 @@ class SensorRanges:                     # namespace, no instantiation
         "gyroscope":     (-1.0, 1.0),       # rad/s
     }
     HARD_IRON          = (-500.0, 500.0)    # uT, per axis
+
+    # C7. Gyroscope bias drift, b(t) = bias + bias_drift * t, clamped per axis
+    # at +/- bias_limit. [UNSOURCED] DRIFT: 1e-3 rad/s^2 is ~0.06 deg/s gained
+    # per second, generous for MEMS warm-up. LIMIT: the gyroscope's own BIAS
+    # ceiling, since the clamp is a ceiling on the bias.
+    GYRO_BIAS_DRIFT    = (-1.0e-3, 1.0e-3)  # rad/s^2, per axis, signed
+    GYRO_BIAS_LIMIT    = (0.0, 1.0)         # rad/s, applies to every axis
+    
     SOFT_IRON_ELEMENT  = (-10.0, 10.0)      # dimensionless, 3x3 entry
 
 
@@ -196,6 +204,10 @@ class NoiseRanges:                      # namespace, no instantiation
     F_REF              = (1.0e-3, 1.0e4)    # Hz, density reference point
     F_LOW              = (1.0e-6, 1.0e3)    # Hz, plateau corner (pink, brown)
     F_HIGH             = (1.0e-3, 1.0e5)    # Hz, rolloff corner (blue, violet)
+
+    # C7. A compound noise (`noises`) sums at least two processes; a single one
+    # is declared with `noise`. Structural, not instrument data.
+    MIN_COMPONENTS     = 2
 
     # Three ORDERING constraints these bounds cannot express. Two live in
     # NoiseConfig.__post_init__:

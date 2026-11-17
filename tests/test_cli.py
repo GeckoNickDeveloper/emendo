@@ -414,3 +414,79 @@ def test_python_m_returns_the_entry_points_exit_status(files):
                         "-I", files["I"], "--out", str(files["dir"] / "t"))
     assert completed.returncode == 2
     assert "nope.json" in completed.stderr
+
+# ─── C7: single-noise profiles reproduce their arrays bit for bit ────────────
+
+#: Digests of a run generated BEFORE compounds and drift existed, keyed by the
+#: (numpy, scipy) versions they were recorded with: bit-identical output is
+#: promised only for identical library versions (§13.5). To add a row, run
+#: `python tests/test_cli.py` on the code to be protected and paste its output.
+_GOLDEN = {
+    ("2.5.4", "1.18.1"): {
+        "accelerometer": "ee913d133af2a1ebe2d42249af1d8ef3dcee1fde215d2e671a3afee274b5d981",
+        "gyroscope": "0bb6b79d409277bdc3335044b9354b09d436e5fbc3b2925dff38203a4d6ad45b",
+        "magnetometer": "e47c5f12e7c88568bc8a6d948d84bf4842759631cb984fa5f4f3b1ab90a19b9e",
+    },
+    ("2.5.3", "1.18.1"): {
+        "accelerometer": "c1033b93641c459d7c4ca75b793ebfa4b2a5a63e24af2517c7cdcb4291d18c58",
+        "gyroscope": "0bb6b79d409277bdc3335044b9354b09d436e5fbc3b2925dff38203a4d6ad45b",
+        "magnetometer": "e47c5f12e7c88568bc8a6d948d84bf4842759631cb984fa5f4f3b1ab90a19b9e",
+    },
+}
+
+
+def _versions() -> tuple[str, str]:
+    import scipy
+    return (np.__version__, scipy.__version__)
+
+
+def _golden_profile():
+    profile = _templates.profile()
+    config = profile["config"]
+    config["sampling"]["oversampling"] = 4
+    config["accelerometer"].update(
+        noise = {"kind": "pink", "density": 2e-3, "f_ref": 1.0, "f_low": 0.01},
+        bias = [0.01, -0.02, 0.03], decimation = 2)
+    config["gyroscope"].update(
+        noise = {"kind": "white", "density": 1e-4},
+        bias = [1e-3, 0.0, -1e-3], decimation = 2)
+    config["magnetometer"].update(
+        noise = {"kind": "brown", "density": 0.1, "f_ref": 1.0, "f_low": 0.05},
+        soft_iron = [[1.02, 0.01, 0.0], [0.01, 0.98, 0.0], [0.0, 0.0, 1.0]],
+        decimation = 2)
+    return profile
+
+
+def _golden_digests(directory) -> dict:
+    """Generate the golden run in `directory` and digest each device's array."""
+    import hashlib
+    from pathlib import Path
+    directory = Path(directory)
+    scenario, profile = directory / "scenario.json", directory / "golden.json"
+    scenario.write_text(json.dumps(_templates.scenario()), encoding = "utf-8")
+    profile.write_text(json.dumps(_golden_profile()), encoding = "utf-8")
+    assert main(["generate", "-S", str(scenario), "-I", str(profile),
+                 "--seed", "7", "--out", str(directory / "golden")]) == 0
+    arrays, _ = _output.read(directory / "golden.zip")
+    return {sensor: hashlib.sha256(
+                np.ascontiguousarray(arrays[sensor]).tobytes()).hexdigest()
+            for sensor in ("accelerometer", "gyroscope", "magnetometer")}
+
+
+def test_a_single_noise_profile_reproduces_its_arrays_bit_for_bit(tmp_path):
+    versions = _versions()
+    if versions not in _GOLDEN:
+        pytest.skip(f"no golden digests recorded for numpy {versions[0]} / "
+                    f"scipy {versions[1]}; run `python tests/test_cli.py`")
+    assert _golden_digests(tmp_path) == _GOLDEN[versions]
+
+
+if __name__ == "__main__":
+    import contextlib, io, tempfile
+    with tempfile.TemporaryDirectory() as scratch, \
+            contextlib.redirect_stdout(io.StringIO()):
+        digests = _golden_digests(scratch)
+    print(f"    {_versions()!r}: {{")
+    for sensor, digest in digests.items():
+        print(f'        "{sensor}": "{digest}",')
+    print("    },")

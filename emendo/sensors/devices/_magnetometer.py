@@ -15,7 +15,7 @@ class Magnetometer(Device[MagnetometerConfig]):
     _apply_offsets is not a copy of the other two.
     """
 
-    def _apply_offsets(self, x: np.ndarray) -> np.ndarray:
+    def _apply_offsets(self, x: np.ndarray, t: np.ndarray) -> np.ndarray:
         """
         Soft iron THEN hard iron. The order follows the physics.
 

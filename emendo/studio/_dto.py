@@ -184,7 +184,9 @@ class Sampling(_Body):
 
 
 class _Sensor(_Body):
-    noise: Noise
+    """Exactly one of noise and noises is set; emendo refuses otherwise (422)."""
+    noise: Noise | None = None
+    noises: list[Noise] | None = None
     decimation: int
     saturation: float | None = None
     quantisation_bits: int | None = None
@@ -195,6 +197,9 @@ class InertialSensor(_Sensor):
     """Accelerometer and gyroscope."""
     bias: Triple | None = None
 
+class Gyroscope(InertialSensor):
+    bias_drift: Triple | None = None
+    bias_limit: float | None = None
 
 class Magnetometer(_Sensor):
     hard_iron: Triple | None = None
@@ -204,7 +209,7 @@ class Magnetometer(_Sensor):
 class ProfileConfig(_Body):
     sampling: Sampling
     accelerometer: InertialSensor
-    gyroscope: InertialSensor
+    gyroscope: Gyroscope
     magnetometer: Magnetometer
 
 
