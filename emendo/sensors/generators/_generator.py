@@ -100,6 +100,34 @@ class Generator:
         end = rest.before + self.config.authored.motion_duration
         return (t >= start) & ((t < end) if rest.after > 0.0 else (t <= end))
 
+    def stillness(self, t) -> dict | None:
+        """
+        How still each declared rest is on the grid t (C5, C13), or None
+        without a rest: {"before" | "after": {"seconds", "peak_angular_rate"
+        (rad/s), "peak_acceleration" (kinematic, m/s^2)}}.
+
+        Here, on the generator, so the run metadata (through GroundTruth) and
+        studio's preview report the same figures from the same code. Both
+        magnitudes are frame-free.
+        """
+        rest = self.config.authored.rest
+        if not rest.declared:
+            return None
+        t = np.asarray(t, dtype = float)
+        end = rest.before + self.config.authored.motion_duration
+        windows = {"before": (rest.before, t < rest.before),
+                   "after": (rest.after, t >= end)}
+        out = {}
+        for name, (seconds, inside) in windows.items():
+            if seconds <= 0.0 or not inside.any():
+                continue
+            rate = np.linalg.norm(self.angular_rate_world(t[inside]), axis = 1)
+            accel = np.linalg.norm(self.acceleration(t[inside]), axis = 1)
+            out[name] = {"seconds": float(seconds),
+                         "peak_angular_rate": float(rate.max()),
+                         "peak_acceleration": float(accel.max())}
+        return out
+
     def _still(self, t, values: np.ndarray) -> np.ndarray:
         """A derivative, zeroed in the rests."""
         if not self.config.authored.rest.declared:

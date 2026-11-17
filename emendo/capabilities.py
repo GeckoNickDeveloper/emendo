@@ -119,6 +119,7 @@ class Capabilities:
             "AuthoredData": AuthoredData,
             "Timeline": Timeline,
             "Dipole": Dipole,
+            "Rest": Rest,
             "EndpointConditions": EndpointConditions,
             "Limits": Limits,
             "Zone": Zone,

@@ -145,9 +145,20 @@ def solve(generator: Generator, render: str, frequency: float,
         "flags": ConstraintChecker(generator, limits).flags(t).tolist(),
         "flag_bits": FLAG_BITS,
         "units": UNITS,
+        "rest_stillness": _stillness(generator, t),
     })
     return out
 
+
+def _stillness(generator: Generator, t: np.ndarray) -> dict | None:
+    """emendo's rest stillness on this render's grid (C13), angular rate in
+    deg/s like every rate studio draws; null without a rest."""
+    stillness = generator.stillness(t)
+    if stillness is None:
+        return None
+    return {name: dict(window, peak_angular_rate =
+                       float(np.degrees(window["peak_angular_rate"])))
+            for name, window in stillness.items()}
 
 def report(generator: Generator, limits, render: str, frequency: float) -> dict:
     """emendo's own constraint report, unchanged, on this render's grid."""

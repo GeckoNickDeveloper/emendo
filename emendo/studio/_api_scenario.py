@@ -3,6 +3,7 @@ The scenario's own endpoints (api v2 §6).
 
     PUT  /api/scenario/active/timelines    ?render   -> {trajectory, unsaved}
     PUT  /api/scenario/active/generators   ?render   -> {trajectory, unsaved}
+    PUT  /api/scenario/active/rest         ?render   -> {trajectory, unsaved}
     PUT  /api/scenario/active/limits                 -> {limits, unsaved}
     PUT  /api/scenario/active/location               -> {location, unsaved}
     PUT  /api/scenario/active/dipoles                -> {dipoles, unsaved}
@@ -52,6 +53,7 @@ METADATA_KEYS = ("name", "description", "version", "derived_from")
 def register(app: Flask) -> None:
     api.route(app, "/api/scenario/active/timelines", _timelines, "PUT")
     api.route(app, "/api/scenario/active/generators", _generators, "PUT")
+    api.route(app, "/api/scenario/active/rest", _rest, "PUT")
     api.route(app, "/api/scenario/active/limits", _limits, "PUT")
     api.route(app, "/api/scenario/active/location", _location, "PUT")
     api.route(app, "/api/scenario/active/dipoles", _dipoles, "PUT")
@@ -135,6 +137,19 @@ def _timelines():
     solved, _, unsaved = _commit(change, solves = True)
     return jsonify(trajectory = solved, unsaved = unsaved)
 
+def _rest():
+    """The rests before and after the motion (C5). They change the duration
+    and the trajectory, so the trajectory comes back. Both zero removes them;
+    a rest with generators that do not stop at their ends is emendo's 422."""
+    body = api.body(dto.Rest)
+
+    def change(data: dict) -> None:
+        rest = body.model_dump()
+        data["config"]["authored"]["rest"] = \
+            rest if rest["before"] or rest["after"] else None
+
+    solved, _, unsaved = _commit(change, solves = True)
+    return jsonify(trajectory = solved, unsaved = unsaved)
 
 def _generators():
     """How the keyframes become a trajectory. `attitude` here is the GENERATOR,

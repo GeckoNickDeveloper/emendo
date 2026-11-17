@@ -75,7 +75,8 @@ def _body(client, section):
     return {"timelines": _timelines, "generators": _generators,
             "limits": lambda c: _document(c)["limits"],
             "location": _location, "metadata": _metadata,
-            "dipoles": lambda c: {"dipoles": []}}[section](client)
+            "dipoles": lambda c: {"dipoles": []},
+            "rest": lambda c: {"before": 0.0, "after": 0.0}}[section](client)
 
 
 def _put(client, section, body = None, query = ""):
@@ -443,6 +444,7 @@ def test_the_edits_that_do_not_draw_take_no_query(client, section):
     ("PUT", "/api/scenario/active/location"),
     ("PUT", "/api/scenario/active/metadata"),
     ("PUT", "/api/scenario/active/dipoles"),
+    ("PUT", "/api/scenario/active/rest"),
 ])
 def test_nothing_active_is_409(tmp_path, client, method, path):
     """The body is well formed; it is the missing document that refuses it."""
@@ -562,3 +564,77 @@ def test_overlapping_poles_are_422(client):
 ])
 def test_malformed_dipoles_are_400(client, body):
     assert client.put("/api/scenario/active/dipoles", json = body).status_code == 400
+
+
+
+# ─── C5: rests ────────────────────────────────────────────────────────────────
+
+def _ready_for_rest(client):
+    """quintic + clamped_spline, with enough position keyframes for quintic."""
+    duration = _templates.SCENARIO_DURATION
+    t = [duration * i / (QUINTIC_KEYFRAMES - 1) for i in range(QUINTIC_KEYFRAMES)]
+    values = [[2.0 * i, 0.0, 0.0] for i in range(QUINTIC_KEYFRAMES)]
+    client.put("/api/scenario/active/timelines",
+               json = {"position": {"t": t, "values": values},
+                       "attitude": {"t": t, "values": [[0.0, 0.0, 10.0 * i]
+                                                       for i in range(len(t))]},
+                       "hard_iron": None})
+    generators = _generators(client)
+    generators.update(kinematic = "quintic", spline_order = 5,
+                      attitude = "clamped_spline")
+    assert client.put("/api/scenario/active/generators",
+                      json = generators).status_code == 200
+    return duration
+
+
+def test_a_document_without_a_rest_shows_null(client):
+    assert _document(client)["config"]["authored"]["rest"] is None
+
+
+def test_a_rest_lengthens_the_trajectory(client):
+    duration = _ready_for_rest(client)
+    response = client.put("/api/scenario/active/rest",
+                          json = {"before": 3.0, "after": 2.0})
+    assert response.status_code == 200
+    assert response.get_json()["trajectory"]["t"][-1] == duration + 5.0
+    assert _document(client)["config"]["authored"]["rest"] == \
+        {"before": 3.0, "after": 2.0}
+
+
+def test_zero_rests_remove_it(client):
+    _ready_for_rest(client)
+    client.put("/api/scenario/active/rest", json = {"before": 3.0, "after": 0.0})
+    client.put("/api/scenario/active/rest", json = {"before": 0.0, "after": 0.0})
+    assert _document(client)["config"]["authored"]["rest"] is None
+
+
+def test_a_rest_with_generators_that_do_not_stop_is_422(client):
+    response = client.put("/api/scenario/active/rest",
+                          json = {"before": 3.0, "after": 0.0})
+    assert response.status_code == 422
+    assert "stops at its ends" in response.get_json()["detail"]
+    assert _document(client)["config"]["authored"]["rest"] is None
+
+
+def test_the_authored_render_reports_rest_stillness(client):
+    client.post("/api/profile/active/new")
+    _ready_for_rest(client)
+    trajectory = client.put("/api/scenario/active/rest?render=authored",
+                            json = {"before": 3.0, "after": 2.0}) \
+        .get_json()["trajectory"]
+    zero = {"peak_angular_rate": 0.0, "peak_acceleration": 0.0}
+    assert trajectory["rest_stillness"] == {"before": {"seconds": 3.0, **zero},
+                                            "after": {"seconds": 2.0, **zero}}
+
+
+def test_without_a_rest_the_stillness_is_null(client):
+    client.post("/api/profile/active/new")
+    trajectory = client.get("/api/scenario/active/trajectory?render=authored") \
+        .get_json()["trajectory"]
+    assert trajectory["rest_stillness"] is None
+
+
+@pytest.mark.parametrize("body", [{"before": 3.0}, {"before": 3.0, "after": 0.0,
+                                                    "during": 1.0}, {}])
+def test_malformed_rests_are_400(client, body):
+    assert client.put("/api/scenario/active/rest", json = body).status_code == 400

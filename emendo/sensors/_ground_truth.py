@@ -242,27 +242,10 @@ class GroundTruth:
         is declared; None without a rest.
 
         The rest primitive makes both peaks exactly zero; the figures are the
-        evidence, published in the run metadata, not an assumption.
+        evidence, published in the run metadata, not an assumption. Computed
+        by the generator (Generator.stillness), which studio's preview shares.
         """
-        authored = self.generator.config.authored
-        rest = authored.rest
-        if not rest.declared:
-            return None
-        t = sample.t
-        end = rest.before + authored.motion_duration
-        windows = {"before": (rest.before, t < rest.before),
-                   "after": (rest.after, t >= end)}
-        out = {}
-        for name, (seconds, inside) in windows.items():
-            if seconds <= 0.0 or not inside.any():
-                continue
-            rate = np.linalg.norm(sample.ideal.angular_rate[inside], axis = 1)
-            accel = np.linalg.norm(sample.reference.acc_kinematic_body[inside],
-                                   axis = 1)
-            out[name] = {"seconds": float(seconds),
-                         "peak_angular_rate": float(rate.max()),
-                         "peak_acceleration": float(accel.max())}
-        return out
+        return self.generator.stillness(sample.t)
 
     def _hard_iron(self, t: np.ndarray) -> np.ndarray | None:
         """

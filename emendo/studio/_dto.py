@@ -125,6 +125,12 @@ class Location(_Body):
     anchor: Triple                          # lat deg, lon deg, alt m
     date: float                             # decimal year
 
+class Rest(_Body):
+    """Seconds held still before and after the motion; 0 for none. Both keys
+    required; the ranges and the generators a rest needs are emendo's (422)."""
+    before: float
+    after: float
+
 class Dipole(_Body):
     """One dipole: poles [north, south] as ENU points (m), one pole's surface
     field (uT), on or off for the whole run. Everything else is emendo's (422)."""
