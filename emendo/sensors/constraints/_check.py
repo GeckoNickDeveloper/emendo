@@ -373,9 +373,9 @@ class ConstraintChecker:
         leaves every bit clear while report() still records it. Not a
         disagreement to be reconciled — see the module docstring.
 
-        Violation.RATE is never set: angular rate comes from the attitude
-        generator, which has no structural interface, so it cannot be checked
-        exactly and is out of scope for v1.
+        Violation.RATE is set from |omega| on these samples (C12): angular
+        rate comes from the attitude generator, which has no structural
+        interface, so samples are all there is.
         """
         t = np.asarray(t, dtype = float)
         out = np.zeros(t.size, dtype = np.uint8)
@@ -414,12 +414,37 @@ class ConstraintChecker:
                        | (position > limits.zone.high)).any(axis = 1)
             out[outside] |= np.uint8(Violation.VOLUME)
 
+        if limits.max_angular_rate is not None:
+            rate = self._angular_rate(t)
+            out[rate > limits.max_angular_rate] |= np.uint8(Violation.RATE)
+
         return out
+
+    def _angular_rate(self, t: np.ndarray) -> np.ndarray:
+        """(N,) |omega| in rad/s. The magnitude is frame-free."""
+        return np.linalg.norm(self.generator.angular_rate_world(t), axis = 1)
+
+    @staticmethod
+    def _sampled_spans(t: np.ndarray,
+                       flagged: np.ndarray) -> list[tuple[float, float]]:
+        """
+        [first, last] time of each run of consecutive flagged samples.
+
+        np.where on the flags, nothing more (C12): the spans are as fine as
+        the grid and no finer.
+        """
+        index = np.flatnonzero(flagged)
+        if index.size == 0:
+            return []
+        breaks = np.flatnonzero(np.diff(index) > 1)
+        starts = np.concatenate(([index[0]], index[breaks + 1]))
+        ends = np.concatenate((index[breaks], [index[-1]]))
+        return [(float(t[a]), float(t[b])) for a, b in zip(starts, ends)]
 
     # ── The verdict (§6.5) ────────────────────────────────────────────────────
 
-    def report(self, flags: np.ndarray, tier: str,
-               grid_rate: float) -> ConstraintReport:
+    def report(self, flags: np.ndarray, tier: str, grid_rate: float,
+               t: np.ndarray) -> ConstraintReport:
         """
         The authoritative verdict, plus sample counts from `flags`.
 
@@ -432,9 +457,24 @@ class ConstraintChecker:
         So a report can name a violation that no sample in `flags` reached. That
         is the intended behaviour, and ConstraintReport.violated reads the exact
         verdict for exactly that reason.
+
+        EXCEPT RATE (C12), which has no polynomial: its peak is the largest
+        sampled |omega| on `t`, its spans are the runs of RATE bits in `flags`,
+        and it is exceeded when any sample is. `t` is the grid `flags` was
+        computed on.
         """
+        t = np.asarray(t, dtype = float)
+        if t.size != flags.size:
+            raise ValueError(
+                f"report: t has {t.size} samples and flags {flags.size}"
+            )
         peaks, spans, extent = self._analyse()
         limits = self.limits
+
+        rate = self._angular_rate(t)
+        peaks["rate"] = float(rate.max()) if rate.size else 0.0
+        rate_flagged = (flags & np.uint8(Violation.RATE)) != 0
+        spans["rate"] = self._sampled_spans(t, rate_flagged)
 
         exceeded = Violation.NONE
         thresholds = (("speed", Violation.SPEED, limits.max_velocity),
@@ -449,6 +489,9 @@ class ConstraintChecker:
 
         if limits.zone is not None and peaks["volume"] > 0.0:
             exceeded |= Violation.VOLUME
+
+        if limits.max_angular_rate is not None and rate_flagged.any():
+            exceeded |= Violation.RATE
 
         return ConstraintReport(
             tier = tier,

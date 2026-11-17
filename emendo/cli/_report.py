@@ -21,8 +21,9 @@ import numpy as np
 from .. import metrics
 
 # Implementation
-ANGLE_KEYS = ("total", "tilt", "heading")
-SCALAR_ANGLE_KEYS = ("steady_state", "static_error", "dynamic_error")
+ANGLE_KEYS = ("total", "tilt", "heading", "blind_axis", "corrected_axes")
+SCALAR_ANGLE_KEYS = ("steady_state", "static_error", "dynamic_error",
+                     "blind_axis_bias")
 
 
 def to_degrees(report: dict) -> dict:

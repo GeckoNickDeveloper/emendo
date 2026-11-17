@@ -8,6 +8,13 @@ THREE KINDS OF NUMBER, and the distinction is the whole point:
     counts                           GRID-BOUND. From the flag array.
     grid_rate, tier                  what produced the counts.
 
+
+ONE EXCEPTION: RATE (C12). Its verdict, peak and spans come from the sampled
+angular rate (Violation.sampled()), so they are GRID-BOUND too: a rate spike
+between two samples is invisible to them, and they differ between tiers. A
+span is [first, last] flagged sample of each run, so an isolated sample is a
+span of zero length.
+    
 `violated` can name a constraint whose count is ZERO: the peak fell between
 samples. Not an inconsistency to reconcile — the exact half says WHETHER and
 HOW LONG, the sampled half says which samples, and a peak nobody sampled is

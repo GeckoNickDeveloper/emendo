@@ -20,20 +20,21 @@ class Violation(IntFlag):
     """
     The constraints of §6.2.
 
-    RATE IS RESERVED BUT NOT SET IN v1. Angular rate comes from the ATTITUDE
+    RATE IS CHECKED ON SAMPLES (C12). Angular rate comes from the ATTITUDE
     generator, which has no structural interface — §5.2.1's segment_poly exists
-    only on the kinematic side. So RATE cannot be checked exactly the way the
-    other five are, and ConstraintChecker deliberately leaves it clear rather
-    than mixing an exact verdict with a sampled one under the same bit.
+    only on the kinematic side, and |omega|^2 is not a polynomial anyway. So
+    RATE's verdict, peak and spans come from the caller's grid, unlike the
+    other five; ConstraintReport says which figures are which.
 
-    The bit stays allocated so adding the check later does not renumber VOLUME.
+    Bit 16 kept its value: it was reserved so adding the check would not
+    renumber VOLUME.
     """
     NONE    = 0
     SPEED   = 1 << 0
     ACCEL   = 1 << 1
     LATERAL = 1 << 2
     JERK    = 1 << 3
-    RATE    = 1 << 4        # reserved, not set in v1
+    RATE    = 1 << 4        # grid-bound (C12)
     VOLUME  = 1 << 5
 
     @staticmethod
@@ -41,12 +42,20 @@ class Violation(IntFlag):
         """
         The constraints ConstraintChecker actually evaluates.
 
-        The ONE place the v1 scope is declared. Reports key their counts off
-        this, and §4.10 reflects it, so a hand-written second list anywhere else
-        is the §5.3 mistake in a new location.
+        The ONE place the checked scope is declared. Reports key their counts
+        off this, and §4.10 reflects it, so a hand-written second list anywhere
+        else is the §5.3 mistake in a new location. All six, in bit order.
         """
         return (Violation.SPEED, Violation.ACCEL, Violation.LATERAL,
-                Violation.JERK, Violation.VOLUME)
+                Violation.JERK, Violation.RATE, Violation.VOLUME)
+
+    @staticmethod
+    def sampled() -> tuple["Violation", ...]:
+        """
+        The checked constraints whose verdict, peak and spans come from the
+        caller's grid rather than from segment_poly. A subset of checked().
+        """
+        return (Violation.RATE,)
 
     @staticmethod
     def names() -> tuple[str, ...]:

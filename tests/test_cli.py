@@ -21,15 +21,18 @@ NOT `integration`: core dependencies only.
 """
 
 import json
+import subprocess
+import sys
 import zipfile
 
 import numpy as np
 import pytest
 
+from emendo import metrics
 from emendo.ahrs import EstimatorRegistry
 from emendo.capabilities import Capabilities
 from emendo.cli import _evaluate, _output, main
-from emendo.cli.__main__ import load_scenario
+from emendo.cli._main import load_scenario
 from emendo.errors import ConfigurationError
 from emendo.sensors import GroundTruth
 from emendo.sensors.generators import Generator
@@ -162,6 +165,22 @@ def test_evaluate_scores_an_estimator(files, capsys):
     assert ESTIMATOR in capsys.readouterr().out
 
 
+
+def test_evaluate_reports_the_blind_axis_split(files):
+    """C4: magnitudes summarized like every other error, the signed mean apart,
+    all in degrees in the file."""
+    run = _generate(files)
+    out = files["dir"] / "report"
+    assert main(["evaluate", str(run), "-E", ESTIMATOR, "--out", str(out)]) == 0
+    result = json.loads((files["dir"] / "report.json").read_text())[
+        "estimators"][ESTIMATOR]
+    for key in ("blind_axis", "corrected_axes"):
+        assert list(result[key]) == list(metrics.ORDER)
+        assert all(value >= 0.0 for value in result[key].values())
+    assert isinstance(result["blind_axis_bias"], float)
+    assert abs(result["blind_axis_bias"]) <= result["blind_axis"]["max"] + 1e-9
+    assert result["blind_axis"]["max"] <= result["total"]["max"] + 1e-9
+
 def test_evaluate_configures_each_estimator_with_the_runs_field(files,
                                                                monkeypatch):
     """The value handed over is the one `generate` published — nothing
@@ -282,3 +301,116 @@ def test_a_scenario_emendo_rejects_is_exit_2_naming_the_file(files, capsys):
     assert main(["truth", "-S", str(broken), "-I", files["I"],
                  "--out", str(files["dir"] / "t")]) == 2
     assert "broken.json" in capsys.readouterr().err
+
+
+# ─── evaluate: grid alignment (B1 / C1) ───────────────────────────────────────
+
+_SENSORS = ("accelerometer", "gyroscope", "magnetometer")
+
+
+def _stamped_run(files, oversampling, decimations, name = "aligned"):
+    """
+    A generated run whose every value array is replaced by its own time column.
+
+    Real grids, from the real device pipeline; fake values. After alignment
+    every column of every aligned array must then equal t, which is the whole
+    claim: the sample picked is the sample at that time.
+    """
+    profile = _templates.profile()
+    profile["config"]["sampling"]["oversampling"] = oversampling
+    for sensor, decimation in zip(_SENSORS, decimations):
+        profile["config"][sensor]["decimation"] = decimation
+    path = files["dir"] / f"{name}_profile.json"
+    path.write_text(json.dumps(profile), encoding = "utf-8")
+    assert main(["generate", "-S", files["S"], "-I", str(path),
+                 "--out", str(files["dir"] / name)]) == 0
+    arrays, _ = _output.read(files["dir"] / f"{name}.zip")
+    for sensor in _SENSORS:
+        arrays[sensor] = np.repeat(arrays[f"t_{sensor}"][:, None], 3, axis = 1)
+    t_reference = arrays["t_reference"][:, None]
+    arrays["quat_ref"] = np.repeat(t_reference, 4, axis = 1)
+    arrays["acc_kinematic_body"] = np.repeat(t_reference, 3, axis = 1)
+    return arrays
+
+
+@pytest.mark.parametrize("oversampling, decimations", [
+    (1, (1, 1, 1)),
+    (10, (1, 1, 1)),
+    (4, (2, 2, 2)),
+    (1, (1, 2, 1)),
+    (1, (1, 1, 2)),
+    (1, (2, 4, 1)),
+    (4, (2, 4, 1)),
+    (1, (3, 3, 3)),            # 3 does not divide the record: the tail is dropped
+])
+def test_every_aligned_column_is_sampled_at_t(files, oversampling, decimations):
+    t, *columns = _evaluate.align(_stamped_run(files, oversampling, decimations))
+    for array in columns:
+        assert array.shape[0] == t.size
+        np.testing.assert_allclose(array, np.repeat(t[:, None], array.shape[1],
+                                                    axis = 1), rtol = 0, atol = 1e-9)
+
+
+def test_the_slowest_channel_sets_the_grid(files):
+    arrays = _stamped_run(files, 1, (1, 2, 1))
+    t, *_ = _evaluate.align(arrays)
+    np.testing.assert_array_equal(t, arrays["t_gyroscope"])
+
+
+@pytest.mark.parametrize("decimations", [(2, 3, 1), (3, 2, 1), (1, 2, 3)])
+def test_grids_that_do_not_nest_are_refused(files, decimations):
+    with pytest.raises(ConfigurationError, match = "decimation"):
+        _evaluate.align(_stamped_run(files, 1, decimations))
+
+
+def test_the_refusal_never_says_rate_divisor(files):
+    with pytest.raises(ConfigurationError) as caught:
+        _evaluate.align(_stamped_run(files, 1, (2, 3, 1)))
+    assert "rate_divisor" not in str(caught.value)
+
+
+def test_a_reference_that_does_not_nest_is_refused(files):
+    arrays = _stamped_run(files, 1, (1, 1, 1))
+    arrays["t_reference"] = arrays["t_reference"] + 1e-6
+    with pytest.raises(ConfigurationError, match = "reference"):
+        _evaluate.align(arrays)
+
+
+
+# ─── python -m emendo.cli (C11) ───────────────────────────────────────────────
+
+def _module(*arguments):
+    return subprocess.run([sys.executable, "-m", "emendo.cli", *arguments],
+                          capture_output = True, text = True, check = False)
+
+
+def test_python_m_prints_the_same_usage_as_the_entry_point(capsys):
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    expected = capsys.readouterr().out
+    completed = _module("--help")
+    assert completed.returncode == 0
+    assert completed.stdout == expected
+
+
+def test_python_m_runs_without_the_double_import_warning():
+    assert "RuntimeWarning" not in _module("--help").stderr
+
+
+def test_python_m_writes_the_same_truth_as_the_entry_point(files):
+    reference = _truth(files, name = "entry")
+    completed = _module("truth", "-S", files["S"], "-I", files["I"],
+                        "--out", str(files["dir"] / "module"))
+    assert completed.returncode == 0, completed.stderr
+    expected, _ = _output.read(reference)
+    actual, _ = _output.read(files["dir"] / "module.zip")
+    assert set(actual) == set(expected)
+    for name in expected:
+        np.testing.assert_array_equal(actual[name], expected[name])
+
+
+def test_python_m_returns_the_entry_points_exit_status(files):
+    completed = _module("truth", "-S", str(files["dir"] / "nope.json"),
+                        "-I", files["I"], "--out", str(files["dir"] / "t"))
+    assert completed.returncode == 2
+    assert "nope.json" in completed.stderr

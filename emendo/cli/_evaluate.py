@@ -26,6 +26,7 @@ import numpy as np
 
 from .. import metrics
 from ..ahrs import EstimatorRegistry
+from ..constants import ranges
 from ..errors import ConfigurationError
 from . import _output
 
@@ -64,6 +65,41 @@ def magnetic_reference(run: Path, metadata: dict) -> np.ndarray:
         )
     return np.asarray(metadata["magnetic_reference"], dtype = float)
 
+def _interval(t: np.ndarray) -> float:
+    """Mean sample interval: span over (samples - 1). Never span over samples."""
+    return float(t[-1] - t[0]) / (t.size - 1) if t.size > 1 else np.inf
+
+
+def _subsample(name: str, values: np.ndarray, t_from: np.ndarray,
+               t: np.ndarray) -> np.ndarray:
+    """
+    values, sampled on t_from, reduced to the samples that fall on t.
+
+    THE STEP COMES FROM INTERVALS, NOT COUNTS. A closed grid has k*M + 1
+    samples, so a ratio of counts is k - 1 + something, and slicing by it drifts
+    one sample per M. The ratio of intervals is the decimation itself, and it
+    stays right when a decimation does not divide the record, where the device's
+    slice drops the tail and a ratio of (samples - 1) would not be an integer.
+
+    THE TIMES ARE THE PROOF. The step is only a candidate: the selected times
+    must equal t, sample for sample, or the grids do not nest and the run is
+    refused. Nothing is scored on a grid that was not checked.
+    """
+    step = 1
+    if t.size > 1:
+        step = max(1, round(_interval(t) / _interval(t_from)))
+    selected = t_from[::step][:t.size]
+    tolerance = ranges.Epsilons.GRID_ALIGNMENT
+    if (selected.size != t.size
+            or not np.allclose(selected, t, rtol = 0.0, atol = tolerance)):
+        raise ConfigurationError(
+            f"{name} ({t_from.size} samples) does not nest with the slowest "
+            f"channel ({t.size} samples); aligning would require interpolation. "
+            f"Use decimation values that divide one another."
+        )
+    return values[::step][:t.size]
+
+
 def align(arrays: dict) -> tuple:
     """
     Put the three channels and the reference on one grid.
@@ -71,41 +107,35 @@ def align(arrays: dict) -> tuple:
     Returns (t, accel, gyro, mag, quat_ref, acc_kinematic_body).
 
     THE SLOWEST CHANNEL WINS. Each device grid is oversampled_rate / integer, so
-    they nest: the coarsest is a subset of every other, and of the reference.
-    Aligning to it is exact SUBSAMPLING — no interpolation, no invented samples,
-    no filter applied twice.
+    when the decimations divide one another the grids nest: the coarsest is a
+    subset of every other, and of the reference. Aligning to it is exact
+    SUBSAMPLING — no interpolation, no invented samples, no filter applied
+    twice. Grids that do not nest are refused (_subsample).
 
     The alternative, upsampling to the fastest, would interpolate measurements
     the instrument never took. For an estimator that is strictly worse: it
     smooths noise the filter is supposed to see.
 
-    GROUP DELAY IS NOT CORRECTED (§16.5). Index i of a channel corresponds to
-    index i*d of the reference NOMINALLY; the measurement lags by the device's
-    filter delay, which is in the metadata. Left alone because the lag is
-    common-mode within a comparison — every estimator on the same run sees it,
-    so rankings are unaffected — and because correcting it here would bake one
-    analyst's choice into every result.
+    INTERIM. Superseded by multi-rate scoring, which evaluates at the fastest
+    rate instead (change instructions, 17 November 2026).
+
+    GROUP DELAY IS NOT CORRECTED (§8.3, §10.5). Index i of a channel
+    corresponds to index i*d of the reference NOMINALLY; the measurement lags by
+    the device's filter delay, which is in the metadata. Left alone because the
+    lag is common-mode within a comparison — every estimator on the same run
+    sees it, so rankings are unaffected — and because correcting it here would
+    bake one analyst's choice into every result.
     """
     channels = ("accelerometer", "gyroscope", "magnetometer")
-    lengths = {name: arrays[f"t_{name}"].size for name in channels}
-    slowest = min(lengths, key = lengths.__getitem__)
+    slowest = max(channels, key = lambda name: _interval(arrays[f"t_{name}"]))
     t = arrays[f"t_{slowest}"]
 
-    aligned = []
-    for name in channels:
-        step, remainder = divmod(lengths[name], lengths[slowest])
-        if remainder:
-            raise ConfigurationError(
-                f"{name} has {lengths[name]} samples and {slowest} has "
-                f"{lengths[slowest]}; the grids do not nest, so aligning would "
-                f"require interpolation. Use rate_divisor values that share a "
-                f"common base."
-            )
-        aligned.append(arrays[name][::step][:t.size])
-
-    reference_step = arrays["t_reference"].size // t.size
-    quat_ref = arrays["quat_ref"][::reference_step][:t.size]
-    acceleration = arrays["acc_kinematic_body"][::reference_step][:t.size]
+    aligned = [_subsample(name, arrays[name], arrays[f"t_{name}"], t)
+               for name in channels]
+    t_reference = arrays["t_reference"]
+    quat_ref = _subsample("reference", arrays["quat_ref"], t_reference, t)
+    acceleration = _subsample("reference", arrays["acc_kinematic_body"],
+                              t_reference, t)
 
     return (t, *aligned, quat_ref, acceleration)
 
@@ -139,6 +169,8 @@ def command(run: Path, estimators: list[str],
         total = metrics.attitude_error(q_est, quat_ref)
         tilt = metrics.tilt_error(q_est, quat_ref)
         heading = metrics.heading_error(q_est, quat_ref)
+        blind, corrected = metrics.field_error_split(q_est, quat_ref,
+                                                magnetic_ref)
         static, dynamic = metrics.dynamic_error(
             total, acceleration, threshold = dynamic_threshold,
         )
@@ -152,6 +184,12 @@ def command(run: Path, estimators: list[str],
             "total": metrics.summarize(total),
             "tilt": metrics.summarize(tilt),
             "heading": metrics.summarize(heading),
+            # C4. The blind axis is the undisturbed anchor field's direction.
+            # Summarized as a magnitude like every other error; the signed
+            # mean is kept beside it, because a constant twist is a bias.
+            "blind_axis": metrics.summarize(np.abs(blind)),
+            "blind_axis_bias": float(np.mean(blind)),
+            "corrected_axes": metrics.summarize(corrected),
             "convergence_time": metrics.convergence_time(total, t),
             "steady_state": metrics.steady_state_error(total),
             "static_error": static,

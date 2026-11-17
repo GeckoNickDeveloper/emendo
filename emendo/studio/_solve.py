@@ -152,8 +152,8 @@ def solve(generator: Generator, render: str, frequency: float,
 def report(generator: Generator, limits, render: str, frequency: float) -> dict:
     """emendo's own constraint report, unchanged, on this render's grid."""
     checker = ConstraintChecker(generator, limits)
-    flags = checker.flags(grid(generator.duration, frequency))
-    return checker.report(flags, tier(render), frequency).to_dict()
+    t = grid(generator.duration, frequency)
+    return checker.report(checker.flags(t), tier(render), frequency, t).to_dict()
 
 
 def _continuous(q: np.ndarray) -> np.ndarray:

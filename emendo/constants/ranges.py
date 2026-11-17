@@ -270,3 +270,9 @@ class Epsilons:                         # namespace, no instantiation
     # Quaternion norm drift tolerance before renormalization is considered a
     # defect rather than float noise.
     QUATERNION_NORM    = 1.0e-9             # dimensionless
+
+    # §10.5 — evaluate subsamples every grid onto the slowest channel and
+    # checks that the times it picked are the slowest channel's times. A grid
+    # built by linspace and sliced agrees to float64 noise; anything larger is
+    # a grid that does not nest. Set by ruling (B1 / C1), not unsourced.
+    GRID_ALIGNMENT     = 1.0e-9             # s

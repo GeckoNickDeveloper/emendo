@@ -7,7 +7,7 @@ that nothing internal imports capabilities, for the same reason.
 """
 
 # API
-from .__main__ import main
+from ._main import main
 
 # Export
 __all__ = [

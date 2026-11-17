@@ -44,6 +44,11 @@ class VelocityAlignedAttitudeGenerator(AttitudeGenerator):
     a body that rotates in place must use the "spline" selector, which is what
     the two selectors exist to divide between them.
 
+    REST PHASES INCLUDED. The same collapse happens wherever a moving scenario
+    pauses: while the body is at rest the attitude is the fallback's, not the
+    one the author meant. Scenarios with rest phases need the "spline" attitude
+    generator.
+
     Deliberately NOT raised here. "Stationary" is not binary — a trajectory
     moving 1 mm over 10 s is technically moving and practically not — so any
     threshold would be arbitrary, and a scenario just above it would derive

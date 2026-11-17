@@ -83,6 +83,7 @@ def evaluate(scenario: Scenario, profile: Profile) -> tuple:
         flags,
         tier = "authoritative",
         grid_rate = profile.config.sampling.oversampled_rate,
+        t = t,
     )
 
     return generator, truth, sample, report, flags

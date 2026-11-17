@@ -7,7 +7,7 @@ both directions, and the boundary: studio never imports the device stage
 (sensors.devices, sensors.noises, sensors._imu — studio §2.1, §7.5).
 
 FLASK IS NEVER IMPORTED BY THIS FILE. The server ships as the optional `studio`
-extra (studio §3.4), and cli/__main__.py imports every subcommand module at load
+extra (studio §3.4), and cli/_main.py imports every subcommand module at load
 time. If this package imported Flask, every emendo command — `emendo truth` in
 CI included — would fail on a machine without the extra. The functions below
 are the package's surface; each imports its module only when called, so a

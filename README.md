@@ -173,11 +173,18 @@ run.zip
 ├── metadata.json
 ├── t_reference.npy   position.npy   velocity.npy
 ├── quat_ref.npy      acc_kinematic_body.npy
+├── ideal_specific_force.npy  ideal_angular_rate.npy  ideal_magnetic_field.npy
 ├── flags.npy
 ├── t_accelerometer.npy  accelerometer.npy
 ├── t_gyroscope.npy      gyroscope.npy
 └── t_magnetometer.npy   magnetometer.npy
 ```
+
+
+The three `ideal_*` arrays are the noiseless body-frame channels on the
+reference grid: what each device would read before noise, offsets, saturation,
+quantisation, filtering and decimation. They are truth, like `quat_ref`, and an
+estimator never sees them.
 
 Reading one channel does not materialise the rest:
 

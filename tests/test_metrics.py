@@ -194,6 +194,95 @@ def test_split_reads_the_body_frame_convention():
     source = inspect.getsource(metrics.tilt_error)
     assert "BODY_AXES" in source
 
+# ═══ Blind-axis split (C4) ═════════════════════════════════════════════════════
+
+#: A field with a real dip, so "about the field" and "about the vertical" differ.
+FIELD = np.array([0.0, 20.0, -40.0])                 # ENU, uT
+
+
+def _about(axis, degrees) -> Rotation:
+    axis = np.asarray(axis, dtype=float)
+    return Rotation.from_rotvec(np.radians(degrees) * axis / np.linalg.norm(axis))
+
+
+def _perturbed(error: Rotation, n=50, seed=3):
+    """(q_est, q_ref): random estimates, and references off by `error`."""
+    estimate = Rotation.random(n, random_state=seed)
+    return (estimate.as_quat(scalar_first=True),
+            (estimate * error).as_quat(scalar_first=True))
+
+
+@pytest.mark.parametrize("degrees", [10.0, -10.0])
+def test_an_error_about_the_field_is_entirely_blind(degrees):
+    q_est, q_ref = _perturbed(_about(FIELD, degrees))
+    blind, corrected = metrics.field_error_split(q_est, q_ref, FIELD)
+    np.testing.assert_allclose(np.degrees(blind), degrees, atol=1e-9)
+    np.testing.assert_allclose(np.degrees(corrected), 0.0, atol=1e-6)
+
+
+def test_an_error_perpendicular_to_the_field_is_entirely_corrected():
+    perpendicular = np.cross(FIELD, [1.0, 0.0, 0.0])
+    q_est, q_ref = _perturbed(_about(perpendicular, 10.0))
+    blind, corrected = metrics.field_error_split(q_est, q_ref, FIELD)
+    np.testing.assert_allclose(np.degrees(blind), 0.0, atol=1e-9)
+    np.testing.assert_allclose(np.degrees(corrected), 10.0, atol=1e-9)
+
+
+def test_twist_and_swing_are_recovered_separately():
+    perpendicular = np.cross(FIELD, [1.0, 0.0, 0.0])
+    error = _about(perpendicular, 7.0) * _about(FIELD, 12.0)
+    q_est, q_ref = _perturbed(error)
+    blind, corrected = metrics.field_error_split(q_est, q_ref, FIELD)
+    np.testing.assert_allclose(np.degrees(blind), 12.0, atol=1e-9)
+    np.testing.assert_allclose(np.degrees(corrected), 7.0, atol=1e-9)
+
+
+def test_the_split_is_sign_invariant():
+    q_est, q_ref = _perturbed(Rotation.random(50, random_state=5))
+    flipped = metrics.field_error_split(-q_est, q_ref, FIELD)
+    for a, b in zip(metrics.field_error_split(q_est, q_ref, FIELD), flipped):
+        np.testing.assert_allclose(a, b, atol=1e-12)
+
+
+def test_blind_stays_in_minus_pi_to_pi():
+    q_est, q_ref = _perturbed(Rotation.random(500, random_state=7), n=500)
+    blind, corrected = metrics.field_error_split(q_est, q_ref, FIELD)
+    assert np.all(blind > -np.pi - 1e-12) and np.all(blind <= np.pi + 1e-12)
+    assert np.all(corrected >= 0.0) and np.all(corrected <= np.pi + 1e-12)
+
+
+def test_each_part_is_bounded_by_the_total():
+    q_est, q_ref = _perturbed(Rotation.random(200, random_state=11), n=200)
+    total = metrics.attitude_error(q_est, q_ref)
+    blind, corrected = metrics.field_error_split(q_est, q_ref, FIELD)
+    assert np.all(np.abs(blind) <= total + 1e-9)
+    assert np.all(corrected <= total + 1e-9)
+
+
+def test_a_vertical_field_reduces_to_tilt_and_heading():
+    """At the magnetic pole the field is vertical, and the split is the old one."""
+    q_est, q_ref = _perturbed(Rotation.random(100, random_state=13), n=100)
+    blind, corrected = metrics.field_error_split(q_est, q_ref, [0.0, 0.0, -50.0])
+    np.testing.assert_allclose(corrected, metrics.tilt_error(q_est, q_ref),
+                               atol=1e-9)
+    np.testing.assert_allclose(np.abs(blind), metrics.heading_error(q_est, q_ref),
+                               atol=1e-9)
+
+
+def test_only_the_field_direction_matters():
+    q_est, q_ref = _perturbed(Rotation.random(20, random_state=17), n=20)
+    small = metrics.field_error_split(q_est, q_ref, FIELD)
+    large = metrics.field_error_split(q_est, q_ref, 1e3 * FIELD)
+    rows = metrics.field_error_split(q_est, q_ref, np.tile(FIELD, (20, 1)))
+    for a, b, c in zip(small, large, rows):
+        np.testing.assert_allclose(a, b, atol=1e-12)
+        np.testing.assert_allclose(a, c, atol=1e-12)
+
+
+def test_a_zero_field_is_refused():
+    q = identity()
+    with pytest.raises(ValueError, match="non-zero field"):
+        metrics.field_error_split(q, q, np.zeros(3))
 
 # ═══ Convergence ═══════════════════════════════════════════════════════════════
 
@@ -443,6 +532,7 @@ def test_metrics_take_plain_arrays():
 
     metrics.tilt_error(q, q)
     metrics.heading_error(q, q)
+    metrics.field_error_split(q, q, np.array([0.0, 20.0, -40.0]))
     metrics.convergence_time(error, t)
     metrics.steady_state_error(error)
     metrics.dynamic_error(error, np.zeros((2, 3)), threshold=1.0)

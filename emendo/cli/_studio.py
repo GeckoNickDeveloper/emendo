@@ -8,7 +8,7 @@ composition like the other four commands: it runs no step of §9.
 DEFAULT_PORT LIVES HERE, not in the server: it is argument policy, not a
 property of the server's design.
 
-THE FRAMEWORK IS NEVER IMPORTED HERE. cli/__main__.py imports this module at
+THE FRAMEWORK IS NEVER IMPORTED HERE. cli/_main.py imports this module at
 load time with every other command, and emendo.studio exports only thin
 functions (see its docstring), so `emendo truth` never needs Flask.
 

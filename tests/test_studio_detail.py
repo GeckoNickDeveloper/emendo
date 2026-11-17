@@ -138,7 +138,8 @@ def test_angular_rate_is_world_frame_in_degrees_per_second(both):
 
 def test_flag_bits_are_emendos(both):
     bits = _trajectory(both, "?render=authored")["flag_bits"]
-    assert bits == {"speed": 1, "accel": 2, "lateral": 4, "jerk": 8, "volume": 32}
+    assert bits == {"speed": 1, "accel": 2, "lateral": 4, "jerk": 8, "rate": 16,
+                    "volume": 32}
 
 
 def test_speed_flags_mark_exactly_the_samples_over_the_limit(both):

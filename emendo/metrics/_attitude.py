@@ -30,8 +30,10 @@ def _error_rotation(q_est: np.ndarray, q_ref: np.ndarray) -> Rotation:
     The rotation taking the estimate to the reference.
 
     q_err = q_est^-1 * q_ref, so it is the correction an estimator would need to
-    apply. Both inputs are world->body, so their composition is body->body — a
-    pure error with no frame left in it.
+    apply. Both inputs are world->body: q_ref takes a world vector into the
+    body, q_est^-1 takes it back out, so the composition is WORLD->WORLD. Its
+    axis is a world direction, which is what lets tilt be measured about world
+    up and the blind axis about the world field.
     """
     estimated = Rotation.from_quat(np.atleast_2d(q_est), scalar_first = True)
     reference = Rotation.from_quat(np.atleast_2d(q_ref), scalar_first = True)
@@ -62,10 +64,11 @@ def tilt_error(q_est: np.ndarray, q_ref: np.ndarray) -> np.ndarray:
     """
     (N,) the part of the error that a level is sensitive to, in radians.
 
-    GEOMETRIC, NOT EULER. Apply the error rotation to the body's UP axis and
+    GEOMETRIC, NOT EULER. Apply the error rotation to the WORLD's up axis and
     measure how far it moves. That angle is the tilt error — the component an
     accelerometer can observe, because gravity gives an absolute reference for
-    it.
+    it. The error rotation is world->world (_error_rotation), so the axis is a
+    world one.
 
     An Euler-based split (compare roll, compare pitch) is the common
     alternative and is worse in two ways: the components do not compose into the
@@ -76,9 +79,10 @@ def tilt_error(q_est: np.ndarray, q_ref: np.ndarray) -> np.ndarray:
     10 deg roll error gives tilt 10.0000 — the two limiting cases the split
     exists to separate.
 
-    DEPENDS ON THE BODY FRAME. conventions.Frames.BODY is FLU, so the up axis is
-    body z. Under FRD it would be the down axis: the same angle by symmetry, so
-    tilt survives a frame change, but heading_error below does not. The axis is
+    THE INDEX COMES FROM BODY_AXES, THE AXIS IS WORLD UP. FLU and ENU put up on
+    the same index (z), so the body convention names the world axis too. Under
+    FRD the index would point down: the same angle by symmetry, so tilt
+    survives a frame change, but heading_error below does not. The index is
     read from the convention rather than hardcoded for that reason.
     """
     up_index = conventions.Frames.BODY_AXES.index("up")
@@ -130,6 +134,56 @@ def heading_error(q_est: np.ndarray, q_ref: np.ndarray) -> np.ndarray:
 
     residual = Rotation.from_rotvec(rotvec) * error
     return residual.magnitude()
+
+
+def field_error_split(q_est: np.ndarray, q_ref: np.ndarray,
+                      field: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """
+    (blind, corrected), each (N,) in radians: the error split about the field.
+
+    THE MAGNETOMETER'S OWN BLIND SPOT. A magnetometer sees the field direction
+    and nothing about rotation around it, so an error about the field is the
+    one it cannot correct, wherever the field points. heading_error asks the
+    same question about the vertical, which is the right axis only at the
+    magnetic equator; this asks it about the field itself.
+
+    TWIST AND SWING. The error rotation (world->world, _error_rotation) is
+    split into a twist about the unit field direction and the swing that
+    remains:
+
+    - blind: the twist angle, SIGNED, in (-pi, pi]. Positive is
+      counter-clockwise about the field. The sign is kept because a constant
+      offset is a finding (a filter biased about the field), which a magnitude
+      would hide; reports summarize |blind| and add its mean.
+    - corrected: the swing angle, in [0, pi]. It equals how far the error
+      rotation moves the field direction, because the twist leaves it fixed.
+
+    SIGN-INVARIANT like attitude_error: q and -q give the same twist, because
+    the doubled half-angle is wrapped back into (-pi, pi].
+
+    `field` is ENU, (3,) or (N,3), any non-zero magnitude: only its direction
+    is used. evaluate passes the undisturbed anchor field (magnetic_reference).
+    When the error is a half-turn about an axis perpendicular to the field the
+    twist is undefined; it is reported as 0 and the swing as pi.
+    """
+    field = np.asarray(field, dtype = float)
+    norms = np.linalg.norm(field, axis = -1, keepdims = True)
+    if np.any(norms == 0.0):
+        raise ValueError("field_error_split needs a non-zero field")
+    direction = field / norms
+
+    error = _error_rotation(q_est, q_ref)
+    q = error.as_quat(scalar_first = True)
+    along = np.sum(q[:, 1:] * direction, axis = -1)
+
+    blind = 2.0 * np.arctan2(along, q[:, 0])
+    blind = np.angle(np.exp(1j * blind))              # wrap into (-pi, pi]
+
+    moved = error.apply(np.broadcast_to(direction, (len(error), 3)))
+    dot = np.sum(moved * direction, axis = -1)
+    corrected = np.arccos(np.clip(dot, -1.0, 1.0))
+
+    return blind, corrected
 
 
 def convergence_time(error: np.ndarray, t: np.ndarray) -> float:

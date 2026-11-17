@@ -31,11 +31,10 @@ class Limits:
     zone: Zone | None = None
     enforce: str = "warn"                          # enumerations.Enforcement
 
-    #: max_angular_rate is DECLARED but NOT CHECKED in v1 (see
-    #: Violation.RATE). Angular rate comes from the attitude generator, which
-    #: has no §5.2.1 structural interface, so it cannot be evaluated exactly
-    #: the way the other five are. The field stays because scenario.json
-    #: declares it and removing it would be a schema change.
+    #: max_angular_rate is checked ON SAMPLES (C12, Violation.RATE): angular
+    #: rate comes from the attitude generator, which has no §5.2.1 structural
+    #: interface, so it cannot be evaluated exactly the way the other five are.
+    #: The limit is on |omega|, the magnitude of the body's angular rate.
 
     def __post_init__(self):
         for value, bounds, name in (

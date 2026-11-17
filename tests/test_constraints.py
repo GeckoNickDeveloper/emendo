@@ -83,7 +83,7 @@ def report_of(gen, lim, n=401, tier="authoritative"):
     checker = ConstraintChecker(gen, lim)
     t = np.linspace(0.0, gen.duration, n)
     return checker.report(checker.flags(t), tier=tier,
-                          grid_rate=(n - 1) / gen.duration)
+                          grid_rate=(n - 1) / gen.duration, t=t)
 
 
 # ═══ Exactness ═════════════════════════════════════════════════════════════════
@@ -165,7 +165,7 @@ def test_report_can_violate_where_flags_do_not():
 
     t = np.linspace(0.0, gen.duration, 5)
     flags = checker.flags(t)
-    result = checker.report(flags, tier="live", grid_rate=1.0)
+    result = checker.report(flags, tier="live", grid_rate=1.0, t=t)
 
     assert result.violated
     assert "speed" in result.names
@@ -372,19 +372,108 @@ def test_peaks_are_reported_even_when_unlimited():
     assert result.peaks["accel"] > 0.0
 
 
-# ═══ Structure and boundaries ══════════════════════════════════════════════════
+# ═══ Angular rate (C12): checked on samples ═══════════════════════════════════
 
-def test_rate_is_never_set_in_v1():
-    """
-    Angular rate comes from the ATTITUDE generator, which has no §5.2.1
-    structural interface — so it cannot be checked exactly, and mixing a sampled
-    verdict in under the same bit would make the report's exactness claim false.
-    The bit stays allocated so adding it later does not renumber VOLUME.
-    """
-    gen = generator(PEAKY)
-    result = report_of(gen, limits(max_angular_rate=0.001))
+def turning(yaw_degrees, duration=4.0):
+    """At rest at the origin, yawing through the given keyframe headings."""
+    yaw = np.asarray(yaw_degrees, float)
+    t = np.linspace(0.0, duration, yaw.size)
+    attitude = np.stack([np.zeros_like(yaw), np.zeros_like(yaw), yaw], axis=-1)
+    data = AuthoredData(anchor=ANCHOR, date=DATE,
+                        position=timeline(t, np.zeros((yaw.size, 3))),
+                        attitude=timeline(t, attitude))
+    return Generator(GeneratorConfig(
+        authored=data, kinematic="cubic", attitude="spline", magnetic="anchor",
+        spline_order=3, endpoints=EndpointConditions()))
+
+
+#: A yaw that sweeps fast through the middle: |omega| peaks inside segments.
+SWEEP = [0.0, 10.0, 170.0, 180.0, 180.0]
+
+
+def sampled_rate(gen, t):
+    return np.linalg.norm(gen.angular_rate_world(t), axis=1)
+
+
+def test_rate_keeps_bit_16_and_is_checked_on_samples():
+    assert int(Violation.RATE) == 16
+    assert Violation.RATE in Violation.checked()
+    assert Violation.sampled() == (Violation.RATE,)
+    assert Violation.names() == ("speed", "accel", "lateral", "jerk", "rate",
+                                 "volume")
+
+
+def test_rate_flags_mark_exactly_the_samples_over_the_limit():
+    gen = turning(SWEEP)
+    t = np.linspace(0.0, gen.duration, 401)
+    limit = 0.5 * sampled_rate(gen, t).max()
+    flags = ConstraintChecker(gen, limits(max_angular_rate=limit)).flags(t)
+    np.testing.assert_array_equal((flags & Violation.RATE) != 0,
+                                  sampled_rate(gen, t) > limit)
+
+
+def test_rate_peak_is_the_largest_sampled_rate():
+    gen = turning(SWEEP)
+    result = report_of(gen, limits())
+    t = np.linspace(0.0, gen.duration, 401)
+    assert result.peaks["rate"] == sampled_rate(gen, t).max()
+
+
+def test_rate_violation_is_reported_with_its_spans_and_count():
+    gen = turning(SWEEP)
+    t = np.linspace(0.0, gen.duration, 401)
+    rate = sampled_rate(gen, t)
+    limit = 0.5 * rate.max()
+    result = report_of(gen, limits(max_angular_rate=limit))
+
+    assert result.exceeded & Violation.RATE
+    assert "rate" in result.names
+    assert result.counts["rate"] == int(np.count_nonzero(rate > limit))
+    over = t[rate > limit]
+    assert result.spans["rate"][0][0] == over[0]
+    assert result.spans["rate"][-1][1] == over[-1]
+    for start, end in result.spans["rate"]:
+        inside = (t >= start) & (t <= end)
+        assert np.all(rate[inside] > limit)
+
+
+def test_rate_under_its_limit_is_not_exceeded():
+    gen = turning(SWEEP)
+    result = report_of(gen, limits(max_angular_rate=100.0))
     assert not (result.exceeded & Violation.RATE)
-    assert Violation.RATE not in Violation.checked()
+    assert result.spans["rate"] == [] and result.counts["rate"] == 0
+
+
+def test_rate_without_a_limit_reports_a_peak_and_nothing_else():
+    gen = turning(SWEEP)
+    result = report_of(gen, limits())
+    assert result.peaks["rate"] > 0.0
+    assert not result.violated and result.spans["rate"] == []
+
+
+def test_rate_figures_are_grid_bound():
+    """Unlike the other five: a coarser grid sees a different peak."""
+    gen = turning(SWEEP)
+    fine = report_of(gen, limits(), n=4001).peaks["rate"]
+    coarse = report_of(gen, limits(), n=6).peaks["rate"]
+    assert coarse < fine
+
+
+def test_an_isolated_flagged_sample_is_a_zero_length_span():
+    t = np.array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
+    flagged = np.array([False, True, False, True, True, False])
+    assert ConstraintChecker._sampled_spans(t, flagged) == [(1.0, 1.0), (3.0, 4.0)]
+
+
+def test_report_refuses_a_grid_that_does_not_match_the_flags():
+    gen = turning(SWEEP)
+    checker = ConstraintChecker(gen, limits())
+    t = np.linspace(0.0, gen.duration, 11)
+    with pytest.raises(ValueError, match="samples"):
+        checker.report(checker.flags(t), tier="live", grid_rate=2.5, t=t[:-1])
+
+
+# ═══ Structure and boundaries ══════════════════════════════════════════════════
 
 
 def test_checker_never_touches_ground_truth():
@@ -451,9 +540,10 @@ def test_report_serializes():
 def test_tier_must_be_a_declared_level():
     gen = generator(PEAKY)
     checker = ConstraintChecker(gen, limits())
-    flags = checker.flags(np.linspace(0.0, 4.0, 11))
+    t = np.linspace(0.0, 4.0, 11)
+    flags = checker.flags(t)
     with pytest.raises(ConfigurationError, match="tier"):
-        checker.report(flags, tier="provisional", grid_rate=2.5)
+        checker.report(flags, tier="provisional", grid_rate=2.5, t=t)
 
 
 def test_flags_are_uint8_and_one_per_sample():

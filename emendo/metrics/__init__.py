@@ -18,6 +18,7 @@ from ._attitude import (
     attitude_error,
     tilt_error,
     heading_error,
+    field_error_split,
     convergence_time,
     steady_state_error,
     dynamic_error
@@ -39,6 +40,7 @@ __all__ = [
     'attitude_error',
     'tilt_error',
     'heading_error',
+    'field_error_split',
     'convergence_time',
     'steady_state_error',
     'dynamic_error',
