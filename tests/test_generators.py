@@ -34,11 +34,16 @@ from emendo.errors import ConfigurationError, InsufficientKeyframesError
 from emendo.sensors.generators import (
     AuthoredData,
     Dipole,
+    Rest,
     Generator,
     EndpointConditions,
     GeneratorConfig,
     GeneratorRegistry,
     Timeline,
+)
+from emendo.sensors.constraints import ConstraintChecker, Limits
+from emendo.sensors.generators._clamped_spline_attitude_generator import (
+    ClampedRotationSpline,
 )
 
 
@@ -771,3 +776,173 @@ def test_the_field_is_ambient_plus_the_enabled_dipoles():
 def test_all_disabled_is_zeros_not_none():
     generator = generator_with(dipole(enabled=False))
     np.testing.assert_array_equal(generator.dipole_field(POINTS), 0.0)
+
+
+
+# ═══ C5: clamped_spline and rest phases ════════════════════════════════════════
+
+KNOT_T = np.array([0.0, 1.0, 2.5, 4.0, 6.0])
+KNOT_R = Rotation.from_euler("ZYX", [[0, 0, 0], [40, 10, -5], [90, -20, 15],
+                                     [150, 5, 30], [200, 0, 0]], degrees=True)
+
+
+@pytest.mark.parametrize("n", [2, 3, 5])
+def test_the_clamped_spline_passes_through_its_keyframes(n):
+    spline = ClampedRotationSpline(KNOT_T[:n], KNOT_R[:n])
+    error = (spline(KNOT_T[:n]) * KNOT_R[:n].inv()).magnitude()
+    assert error.max() < 1e-12
+
+
+@pytest.mark.parametrize("n", [2, 3, 5])
+def test_the_clamped_spline_stops_at_both_ends(n):
+    spline = ClampedRotationSpline(KNOT_T[:n], KNOT_R[:n])
+    np.testing.assert_allclose(spline(KNOT_T[[0, n - 1]], 1), 0.0, atol=1e-12)
+
+
+def test_the_clamped_spline_keeps_angular_acceleration_continuous():
+    spline = ClampedRotationSpline(KNOT_T, KNOT_R)
+    for knot in KNOT_T[1:-1]:
+        left, right = spline(np.array([knot - 1e-7, knot + 1e-7]), 2)
+        np.testing.assert_allclose(left, right, atol=1e-4)
+
+
+def test_the_plain_spline_does_not_stop():
+    """Why clamped_spline exists: scipy's end rates are the chords'."""
+    from scipy.spatial.transform import RotationSpline
+    rate = RotationSpline(KNOT_T, KNOT_R)(np.array([0.0]), 1)
+    assert np.linalg.norm(rate) > 0.1
+
+
+def test_only_stopping_generators_support_a_rest():
+    kinematic = {name: GeneratorRegistry.kinematic_class(name).SUPPORTS_REST
+                 for name in GeneratorRegistry.kinematic_selectors()}
+    attitude = {name: GeneratorRegistry.attitude_class(name).SUPPORTS_REST
+                for name in GeneratorRegistry.attitude_selectors()}
+    assert kinematic == {"cubic": False, "quintic": True}
+    assert attitude == {"spline": False, "velocity_aligned": False,
+                        "clamped_spline": True}
+
+
+def with_rest(before=2.0, after=1.5):
+    data = authored()
+    return AuthoredData(anchor=data.anchor, date=data.date, position=data.position,
+                        attitude=data.attitude, rest=Rest(before=before, after=after))
+
+
+def resting(before=2.0, after=1.5):
+    return Generator(config("quintic", "clamped_spline", order=5,
+                            data=with_rest(before, after)))
+
+
+@pytest.mark.parametrize("kinematic, attitude, order, refused", [
+    ("cubic", "clamped_spline", 3, "kinematic"),
+    ("quintic", "spline", 5, "attitude"),
+    ("quintic", "velocity_aligned", 5, "attitude"),
+])
+def test_a_rest_refuses_generators_that_do_not_stop(kinematic, attitude, order,
+                                                    refused):
+    with pytest.raises(ConfigurationError, match=f"needs a {refused} generator"):
+        config(kinematic, attitude, order=order, data=with_rest())
+
+
+def test_zero_rests_are_no_rest():
+    data = with_rest(0.0, 0.0)
+    config("cubic", "spline", data=data)
+    assert data.duration == data.motion_duration
+    assert data.authored_hash == authored().authored_hash
+
+
+@pytest.mark.parametrize("before, after", [(-1.0, 0.0), (0.0, float("nan")),
+                                           (3601.0, 0.0)])
+def test_rests_out_of_range_are_refused(before, after):
+    with pytest.raises(ConfigurationError, match="rest"):
+        Rest(before=before, after=after)
+
+
+def test_the_total_is_capped_at_an_hour():
+    with pytest.raises(ConfigurationError, match="duration"):
+        with_rest(3000.0, 600.0)
+
+
+def test_the_duration_includes_the_rests():
+    data = with_rest(2.0, 1.5)
+    assert data.duration == 2.0 + data.motion_duration + 1.5
+    assert resting().duration == data.duration
+
+
+def test_a_rest_is_in_the_hash():
+    assert len({authored().authored_hash, with_rest(2.0, 1.5).authored_hash,
+                with_rest(2.0, 1.0).authored_hash}) == 3
+
+
+def test_the_rests_hold_the_first_and_last_pose():
+    g = resting()
+    data = with_rest()
+    before = np.linspace(0.0, 2.0, 9)[:-1]
+    after = np.linspace(2.0 + data.motion_duration, g.duration, 9)[1:]
+    np.testing.assert_array_equal(g.position(before),
+                                  np.tile(data.position.values[0], (8, 1)))
+    np.testing.assert_allclose(g.position(after),
+                               np.tile(data.position.values[-1], (8, 1)), atol=1e-9)
+    first = Rotation.from_euler("ZYX", data.attitude.values[0, ::-1], degrees=True)
+    assert (g.rotation(before) * first.inv()).magnitude().max() < 1e-12
+
+
+def test_the_rests_are_exactly_still():
+    g = resting()
+    data = with_rest()
+    rests = np.concatenate([np.linspace(0.0, 2.0, 9)[:-1],
+                            np.linspace(2.0 + data.motion_duration, g.duration, 9)[1:]])
+    for values in (g.velocity(rests), g.acceleration(rests), g.jerk(rests),
+                   g.angular_rate_world(rests)):
+        np.testing.assert_array_equal(values, 0.0)
+
+
+def test_the_junctions_are_smooth_but_for_jerk():
+    g = resting()
+    junctions = [2.0, 2.0 + with_rest().motion_duration]
+    for junction in junctions:
+        t = np.array([junction - 1e-6, junction + 1e-6])
+        assert np.linalg.norm(g.velocity(t), axis=1).max() < 1e-9
+        assert np.linalg.norm(g.acceleration(t), axis=1).max() < 1e-3
+        assert np.linalg.norm(g.angular_rate_world(t), axis=1).max() < 1e-4
+
+
+def test_without_a_rest_time_is_not_mapped():
+    g = Generator(config("quintic", "clamped_spline", order=5))
+    t = np.linspace(0.0, g.duration, 11)
+    np.testing.assert_array_equal(g.motion_time(t), t)
+    assert g.moving(t).all()
+
+
+def test_time_outside_the_run_is_refused():
+    g = resting()
+    with pytest.raises(ValueError, match="outside the run"):
+        g.position(np.array([g.duration + 1e-3]))
+
+
+def test_the_rests_are_segments_of_their_own():
+    g = resting()
+    motion = Generator(config("quintic", "clamped_spline", order=5))
+    knots = g.breakpoints()
+    np.testing.assert_allclose(knots[1:-1], motion.breakpoints() + 2.0)
+    assert knots[0] == 0.0 and knots[-1] == g.duration
+    np.testing.assert_array_equal(g.segment_poly(0, 0),
+                                  motion.position(np.array([0.0])))
+    np.testing.assert_array_equal(g.segment_poly(0, 2), np.zeros((1, 3)))
+    np.testing.assert_array_equal(g.segment_poly(1, 1), motion.segment_poly(0, 1))
+
+
+def test_the_exact_checks_see_the_motion_shifted_and_the_rests_still():
+    limits = Limits(max_velocity=5.0, max_acceleration=1.0, max_jerk=1.0)
+    rest = ConstraintChecker(resting(), limits)
+    plain = ConstraintChecker(Generator(config("quintic", "clamped_spline", order=5)),
+                              limits)
+    t = np.linspace(0.0, resting().duration, 2001)
+    tp = np.linspace(0.0, with_rest().motion_duration, 2001)
+    a = rest.report(rest.flags(t), "live", 100.0, t)
+    b = plain.report(plain.flags(tp), "live", 100.0, tp)
+    for name in ("speed", "accel", "jerk", "lateral", "volume"):
+        assert a.peaks[name] == pytest.approx(b.peaks[name], rel=1e-12, abs=1e-12)
+    for (s0, s1), (p0, p1) in zip(a.spans["accel"], b.spans["accel"]):
+        assert (s0, s1) == pytest.approx((p0 + 2.0, p1 + 2.0))

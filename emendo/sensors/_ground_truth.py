@@ -234,16 +234,47 @@ class GroundTruth:
             ),
         )
 
+    def stillness(self, sample: GroundTruthSample) -> dict | None:
+        """
+        How still each rest phase actually is, on the sample's grid (C5, C13):
+        {"before" | "after": {"seconds", "peak_angular_rate" (rad/s),
+        "peak_acceleration" (kinematic, m/s^2)}}, a window only when its rest
+        is declared; None without a rest.
+
+        The rest primitive makes both peaks exactly zero; the figures are the
+        evidence, published in the run metadata, not an assumption.
+        """
+        authored = self.generator.config.authored
+        rest = authored.rest
+        if not rest.declared:
+            return None
+        t = sample.t
+        end = rest.before + authored.motion_duration
+        windows = {"before": (rest.before, t < rest.before),
+                   "after": (rest.after, t >= end)}
+        out = {}
+        for name, (seconds, inside) in windows.items():
+            if seconds <= 0.0 or not inside.any():
+                continue
+            rate = np.linalg.norm(sample.ideal.angular_rate[inside], axis = 1)
+            accel = np.linalg.norm(sample.reference.acc_kinematic_body[inside],
+                                   axis = 1)
+            out[name] = {"seconds": float(seconds),
+                         "peak_angular_rate": float(rate.max()),
+                         "peak_acceleration": float(accel.max())}
+        return out
+
     def _hard_iron(self, t: np.ndarray) -> np.ndarray | None:
         """
         (N,3) hard iron on t, LINEAR between keyframes; None when the scenario
-        declares none. The timeline spans [0, duration] exactly, so np.interp
-        never extrapolates on a grid inside it.
+        declares none. The timeline spans the motion exactly, like the other
+        two, and holds its first and last values through the rests (C5).
         """
         timeline = self.generator.config.authored.hard_iron
         if timeline is None:
             return None
-        return np.stack([np.interp(t, timeline.t, timeline.values[:, axis])
+        motion = self.generator.motion_time(t)
+        return np.stack([np.interp(motion, timeline.t, timeline.values[:, axis])
                          for axis in range(3)], axis = -1)
 
     @staticmethod

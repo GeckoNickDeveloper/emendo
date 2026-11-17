@@ -72,6 +72,11 @@ class KinematicGenerator(ABC):
     #: Capabilities so studio greys out what a selector cannot do.
     SUPPORTED_ENDPOINTS: tuple[str, ...] = ()
 
+    #: Whether a rest phase may be glued to this generator's ends (C5): only
+    #: one whose clamped ends stop velocity AND acceleration joins a held pose
+    #: without a step. Checked by GeneratorConfig, reflected by Capabilities.
+    SUPPORTS_REST: bool = False
+
     def __init__(self, data: AuthoredData, config: GeneratorConfig):
         self.data: AuthoredData = data
         self.config: GeneratorConfig = config

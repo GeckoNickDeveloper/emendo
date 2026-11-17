@@ -24,7 +24,7 @@ from ..constants import schema
 from ..errors import ConfigurationError, EmendoError
 from ..sensors.constraints import Limits, Zone
 from ..sensors.generators import (
-    AuthoredData, Dipole, EndpointConditions, GeneratorConfig, Timeline,
+    AuthoredData, Dipole, EndpointConditions, GeneratorConfig, Rest, Timeline,
 )
 from ._scenario import Scenario
 
@@ -79,6 +79,7 @@ class ScenarioSerializer:
                         else ScenarioSerializer._timeline(authored["hard_iron"])
                     ),
                     dipoles = ScenarioSerializer._dipoles(authored.get("dipoles")),
+                    rest = ScenarioSerializer._rest(authored.get("rest")),
                 ),
                 kinematic = config["kinematic"],
                 attitude = config["attitude"],
@@ -88,6 +89,20 @@ class ScenarioSerializer:
             ),
             limits = ScenarioSerializer._limits(data.get("limits", {})),
         )
+
+    @staticmethod
+    def _rest(block) -> Rest:
+        """Absent or null is no rest; each of before and after defaults to 0.
+        Any other key is a typo."""
+        if block is None:
+            return Rest()
+        unknown = set(block) - {"before", "after"}
+        if unknown:
+            raise ConfigurationError(
+                f"rest takes 'before' and 'after'; got {sorted(unknown)}"
+            )
+        return Rest(before = float(block.get("before", 0.0)),
+                    after = float(block.get("after", 0.0)))
 
     @staticmethod
     def _dipoles(blocks) -> tuple[Dipole, ...]:
@@ -226,6 +241,12 @@ class ScenarioSerializer:
         if authored.hard_iron is not None:
             block["config"]["authored"]["hard_iron"] = \
                 ScenarioSerializer._timeline_dict(authored.hard_iron)
+        
+        if authored.rest.declared:
+            block["config"]["authored"]["rest"] = {
+                "before": float(authored.rest.before),
+                "after": float(authored.rest.after),
+            }
 
         if authored.dipoles:
             block["config"]["authored"]["dipoles"] = [

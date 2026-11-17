@@ -25,7 +25,8 @@ from scipy.spatial.transform import Rotation
 from emendo.constants import conventions, physical
 from emendo.sensors import GravityModel, GroundTruth
 from emendo.sensors.generators import (
-    AuthoredData, Dipole, Generator, GeneratorConfig, Timeline, EndpointConditions
+    AuthoredData, Dipole, Generator, GeneratorConfig, Rest, Timeline,
+    EndpointConditions,
 )
 
 
@@ -594,3 +595,58 @@ def test_the_magnetic_reference_stays_undisturbed():
 def test_no_dipoles_means_no_dipole_truth():
     sample = static_truth().evaluate(np.linspace(0.0, DURATION, 11))
     assert sample.reference.dipole_magnetic_field is None
+
+
+
+# ═══ C5: rest phases ══════════════════════════════════════════════════════════
+
+def truth_with_rest(before=2.0, after=1.0, hard_iron=False):
+    n = 6
+    t = np.linspace(0.0, DURATION, n)
+    position = np.stack([np.linspace(0.0, 20.0, n), np.zeros(n), np.zeros(n)], -1)
+    data = AuthoredData(
+        anchor=ANCHOR, date=DATE,
+        position=timeline(t, position),
+        attitude=timeline(t, np.stack([np.zeros(n), np.zeros(n),
+                                       np.linspace(0, 90, n)], -1)),
+        hard_iron=timeline(HARD_T, HARD_VALUES) if hard_iron else None,
+        rest=Rest(before=before, after=after),
+    )
+    return GroundTruth(Generator(GeneratorConfig(
+        authored=data, kinematic="quintic", attitude="clamped_spline",
+        magnetic="anchor", spline_order=5)))
+
+
+def test_stillness_is_exact_zero_in_both_rests():
+    truth = truth_with_rest()
+    sample = truth.evaluate(np.linspace(0.0, truth.duration, 1301))
+    assert truth.stillness(sample) == {
+        "before": {"seconds": 2.0, "peak_angular_rate": 0.0, "peak_acceleration": 0.0},
+        "after": {"seconds": 1.0, "peak_angular_rate": 0.0, "peak_acceleration": 0.0},
+    }
+
+
+def test_stillness_reports_only_declared_windows():
+    truth = truth_with_rest(before=2.0, after=0.0)
+    sample = truth.evaluate(np.linspace(0.0, truth.duration, 1201))
+    assert set(truth.stillness(sample)) == {"before"}
+
+
+def test_no_rest_no_stillness():
+    sample = static_truth().evaluate(np.linspace(0.0, DURATION, 11))
+    assert static_truth().stillness(sample) is None
+
+
+def test_hard_iron_holds_through_the_rests():
+    truth = truth_with_rest(hard_iron=True)
+    t = np.array([0.0, 1.0, 2.0, truth.duration - 0.5, truth.duration])
+    sampled = truth.evaluate(t).ideal.hard_iron
+    np.testing.assert_array_equal(sampled[:3], np.tile(HARD_VALUES[0], (3, 1)))
+    np.testing.assert_array_equal(sampled[3:], np.tile(HARD_VALUES[-1], (2, 1)))
+
+
+def test_gravity_alone_is_felt_during_a_rest():
+    truth = truth_with_rest()
+    sample = truth.evaluate(np.linspace(0.0, 1.9, 20))
+    np.testing.assert_allclose(np.linalg.norm(sample.ideal.specific_force, axis=1),
+                               truth.gravity_magnitude, rtol=1e-12)

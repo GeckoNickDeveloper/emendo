@@ -101,6 +101,6 @@ def command(scenario: Scenario, profile: Profile, out: Path) -> Path:
         arrays,
         _output.metadata(
             scenario = scenario, profile = profile, truth = truth,
-            report = report, seed = 0,
+            report = report, seed = 0, sample = sample,
         ),
     )

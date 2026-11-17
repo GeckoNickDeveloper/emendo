@@ -783,3 +783,15 @@ def test_dipoles_are_described():
     assert dipole["poles"]["shape"] == [2, 3]
     assert dipole["intensity"]["range"] == list(ranges.DipoleRanges.INTENSITY)
     assert dipole["enabled"]["type"] == "bool"
+
+
+
+def test_rest_support_is_reflected_per_generator():
+    generators = Capabilities.generators()
+    assert generators["kinematic"]["quintic"]["supports_rest"] is True
+    assert generators["kinematic"]["cubic"]["supports_rest"] is False
+    assert generators["attitude"]["clamped_spline"]["supports_rest"] is True
+    assert generators["attitude"]["spline"]["supports_rest"] is False
+    rest = by_name(Capabilities.describe("Rest"))
+    assert rest["before"]["range"] == list(ranges.TimelineRanges.REST)
+    assert by_name(Capabilities.describe("AuthoredData"))["rest"]["target"] == "Rest"

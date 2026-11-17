@@ -102,7 +102,8 @@ class Capabilities:
         )
         from .sensors.constraints import Limits, Zone
         from .sensors.generators import (
-            AuthoredData, Dipole, EndpointConditions, GeneratorConfig, Timeline,
+            AuthoredData, Dipole, EndpointConditions, GeneratorConfig, Rest,
+            Timeline,
         )
         from .sensors.noises import (
             BlueNoiseConfig, BrownNoiseConfig, NoiseConfig, PinkNoiseConfig,
@@ -372,6 +373,17 @@ class Capabilities:
             description="Per-axis ceiling on the drifting bias's magnitude. "
                         "Requires bias_drift, and may not be below the "
                         "constant bias."),
+        "rest": dict(
+            type="ref",
+            description="Seconds held still at the first pose (before) and at "
+                        "the last (after), outside the timelines. Needs "
+                        "generators that support a rest."),
+        "before": dict(
+            type="float", unit="s", range="REST",
+            description="Rest before the motion; 0 for none."),
+        "after": dict(
+            type="float", unit="s", range="REST",
+            description="Rest after the motion; 0 for none."),
         "dipoles": dict(
             type="ref_list",
             description="World magnetic disturbances: at most "
@@ -486,6 +498,8 @@ class Capabilities:
                             name).minimum_keyframes(order)
                         for order in GeneratorRegistry.supported_orders(name)
                     },
+                    "supports_rest": GeneratorRegistry.kinematic_class(
+                        name).SUPPORTS_REST,
                 }
                 for name in GeneratorRegistry.kinematic_selectors()
             },
@@ -496,6 +510,8 @@ class Capabilities:
                             name).AUTHORED_COLUMNS),
                     "requires_kinematic": GeneratorRegistry.attitude_class(
                         name).REQUIRES_KINEMATIC,
+                    "supports_rest": GeneratorRegistry.attitude_class(
+                        name).SUPPORTS_REST,
                 }
                 for name in GeneratorRegistry.attitude_selectors()
             },

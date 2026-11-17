@@ -23,6 +23,7 @@ graph acyclic.
 ## Authored input
 from ._authored_data import Timeline, AuthoredData
 from ._dipole import Dipole
+from ._rest import Rest
 from ._endpoint_conditions import EndpointConditions
 from ._generator_config import GeneratorConfig
 ## Abstract
@@ -41,6 +42,7 @@ __all__ = [
     'Timeline',
     'AuthoredData',
     'Dipole',
+    'Rest',
 
     'EndpointConditions',
     'GeneratorConfig',

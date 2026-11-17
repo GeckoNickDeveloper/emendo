@@ -31,6 +31,7 @@ class QuinticKinematicGenerator(BSplineKinematicGenerator):
 
     SUPPORTED_ORDERS    = (5,)
     SUPPORTED_ENDPOINTS = ("clamped",)
+    SUPPORTS_REST       = True              # clamped: v = a = 0 at both ends
 
     #: A degree-5 spline takes TWO boundary conditions per end — (k-1)//2 — so
     #: "clamped" zeroes the first AND second derivatives: at rest and not

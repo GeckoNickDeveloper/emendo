@@ -64,10 +64,52 @@ class Generator:
             config.magnetic, data, config,
         )
 
+    # ── Rest phases (C5) ──────────────────────────────────────────────────────
+    #
+    # Every evaluation below takes RUN time t. The generators behind the
+    # facade know only MOTION time, 0 .. motion_duration, so a rest is a clip:
+    # before the motion the first pose, after it the last. Derivatives are
+    # masked to zero in the rests, which the SUPPORTS_REST generators already
+    # give at their ends but for jerk. Without a rest nothing is mapped at all,
+    # so every array is what it was before rests existed.
+
+    def motion_time(self, t) -> np.ndarray:
+        """Run time -> motion time: shifted by the rest before, held at the
+        ends. The identity without a rest."""
+        t = np.asarray(t, dtype = float)
+        rest = self.config.authored.rest
+        if not rest.declared:
+            return t
+        if t.size and (t.min() < 0.0 or t.max() > self.duration):
+            raise ValueError(
+                f"t outside the run [0, {self.duration}]: "
+                f"got [{t.min()}, {t.max()}]."
+            )
+        return np.clip(t - rest.before, 0.0, self.config.authored.motion_duration)
+
+    def moving(self, t) -> np.ndarray:
+        """
+        (N,) bool: whether each t is in the motion rather than a rest. Each
+        junction instant belongs to the segment that starts there (§6.4).
+        """
+        t = np.asarray(t, dtype = float)
+        rest = self.config.authored.rest
+        if not rest.declared:
+            return np.ones(t.shape, dtype = bool)
+        start = rest.before
+        end = rest.before + self.config.authored.motion_duration
+        return (t >= start) & ((t < end) if rest.after > 0.0 else (t <= end))
+
+    def _still(self, t, values: np.ndarray) -> np.ndarray:
+        """A derivative, zeroed in the rests."""
+        if not self.config.authored.rest.declared:
+            return values
+        return np.where(self.moving(t)[:, None], values, 0.0)
+
     @property
     def duration(self) -> float:
         """
-        Scenario extent in seconds, derived (§5.1).
+        Scenario extent in seconds, derived (§5.1), rests included.
 
         Delegated to AuthoredData rather than stored. The generator has no
         duration of its own — it is a map over whatever domain the keyframes
@@ -80,11 +122,11 @@ class Generator:
 
     def position(self, t) -> np.ndarray:
         """(N,3) ENU metres."""
-        return self.kinematic_generator.position(t)
+        return self.kinematic_generator.position(self.motion_time(t))
 
     def velocity(self, t) -> np.ndarray:
         """(N,3) ENU m/s."""
-        return self.kinematic_generator.velocity(t)
+        return self._still(t, self.kinematic_generator.velocity(self.motion_time(t)))
 
     def acceleration(self, t) -> np.ndarray:
         """
@@ -95,11 +137,12 @@ class Generator:
         put two gravity terms in the pipeline and no test would obviously catch
         it.
         """
-        return self.kinematic_generator.acceleration(t)
+        return self._still(
+            t, self.kinematic_generator.acceleration(self.motion_time(t)))
 
     def jerk(self, t) -> np.ndarray:
         """(N,3) ENU m/s^3. Piecewise constant at spline_order 3."""
-        return self.kinematic_generator.jerk(t)
+        return self._still(t, self.kinematic_generator.jerk(self.motion_time(t)))
 
     # ── Structural interface (§5.2.1) ─────────────────────────────────────────
     #
@@ -109,15 +152,38 @@ class Generator:
     # have no structural half — no constraint in §6.2 is defined over them.
 
     def breakpoints(self) -> np.ndarray:
-        """(S+1,) knot times bounding S segments."""
-        return self.kinematic_generator.breakpoints()
+        """
+        (S+1,) knot times bounding S segments, in run time. A rest is one more
+        segment at either end, so the exact checks cover the whole run.
+        """
+        knots = self.kinematic_generator.breakpoints()
+        rest = self.config.authored.rest
+        if not rest.declared:
+            return knots
+        parts = [knots + rest.before]
+        if rest.before > 0.0:
+            parts.insert(0, [0.0])
+        if rest.after > 0.0:
+            parts.append([self.duration])
+        return np.concatenate(parts)
 
     def segment_poly(self, i: int, order: int) -> np.ndarray:
         """
         (K,3) coefficients of derivative `order` on segment `i`, highest degree
-        first, in LOCAL time tau = t - breakpoints()[i].
+        first, in LOCAL time tau = t - breakpoints()[i]. A rest segment is
+        the held position at order 0 and zero above it.
         """
-        return self.kinematic_generator.segment_poly(i, order)
+        rest = self.config.authored.rest
+        if not rest.declared:
+            return self.kinematic_generator.segment_poly(i, order)
+        motion = self.kinematic_generator.breakpoints().size - 1
+        first = 1 if rest.before > 0.0 else 0
+        if first <= i < first + motion:
+            return self.kinematic_generator.segment_poly(i - first, order)
+        if order > 0:
+            return np.zeros((1, 3))
+        held = 0.0 if i < first else self.config.authored.motion_duration
+        return self.kinematic_generator.position(np.array([held]))
 
     # ── Attitude (§5.5) ───────────────────────────────────────────────────────
 
@@ -132,7 +198,7 @@ class Generator:
         GroundTruth — a Rotation object has no sign to canonicalize until it
         becomes an array.
         """
-        return self.attitude_generator.rotation(t)
+        return self.attitude_generator.rotation(self.motion_time(t))
 
     def angular_rate_world(self, t) -> np.ndarray:
         """
@@ -150,7 +216,8 @@ class Generator:
         rotation() stays pure; the spline selector has no such caveat. This is
         the single documented departure from §5.2 in the project.
         """
-        return self.attitude_generator.angular_rate_world(t)
+        return self._still(
+            t, self.attitude_generator.angular_rate_world(self.motion_time(t)))
 
     # ── Magnetic (§5.8) ───────────────────────────────────────────────────────
 

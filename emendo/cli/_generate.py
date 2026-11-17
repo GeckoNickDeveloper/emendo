@@ -50,5 +50,6 @@ def command(scenario: Scenario, profile: Profile, out: Path, seed: int) -> Path:
         _output.metadata(
             scenario = scenario, profile = profile, truth = truth,
             report = report, seed = seed, measurement = measurement,
+            sample = sample,
         ),
     )

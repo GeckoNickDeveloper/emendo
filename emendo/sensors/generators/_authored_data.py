@@ -33,6 +33,7 @@ import numpy as np
 from ...constants import physical, ranges
 from ...errors import ConfigurationError
 from ._dipole import Dipole
+from ._rest import Rest
 
 # Implementation
 @dataclass(frozen = True, kw_only = True, eq = False)
@@ -179,6 +180,10 @@ class AuthoredData:
     #: is the field at a position (ruling). Empty means none, and a scenario
     #: without dipoles is what it was before they existed.
     dipoles: tuple[Dipole, ...] = ()
+
+    #: Seconds held still before and after the motion (C5). Outside the
+    #: timelines: they still describe the motion alone, from 0 to its end.
+    rest: Rest = Rest()
     
     def __post_init__(self):
         # ── Anchor ────────────────────────────────────────────────────────────
@@ -291,8 +296,14 @@ class AuthoredData:
                 f"{len(self.dipoles)} dipoles; at most "
                 f"{ranges.DipoleRanges.MAX_COUNT}"
             )
-        
+        if not isinstance(self.rest, Rest):
+            raise ConfigurationError(
+                f"rest must be a Rest; got {type(self.rest).__name__}"
+            )
+       
         # ── Duration ──────────────────────────────────────────────────────────
+        #
+        # The TOTAL, rests included: it is what the run lasts.
         low, high = ranges.TimelineRanges.DURATION
         if not (low <= self.duration <= high):
             raise ConfigurationError(
@@ -302,7 +313,18 @@ class AuthoredData:
     @property
     def duration(self) -> float:
         """
-        The scenario's extent, derived (§5.1).
+        The run's extent: rest before, motion, rest after (C5). Without a rest
+        it is the motion's, as it always was.
+        """
+        if not self.rest.declared:
+            return self.motion_duration
+        return float(self.rest.before + self.motion_duration + self.rest.after)
+
+    @property
+    def motion_duration(self) -> float:
+        """
+        The motion's extent, derived from the timelines (§5.1); the whole
+        scenario's when there is no rest.
 
         max(), not min(), even though the coincident-endpoint check above makes
         the two equal today. Keeping max() means nothing downstream changes if
@@ -345,10 +367,10 @@ class AuthoredData:
         published. Arrays are cast to float64 explicitly rather than trusted to
         already be, and the anchor and date go through the same cast.
 
-        HARD IRON AND DIPOLES ARE APPENDED ONLY WHEN PRESENT, after everything
-        else, so a scenario without them keeps the hash it had before they
-        existed. Each dipole contributes its poles, its intensity and its
-        enabled flag, in declaration order.
+        HARD IRON, REST AND DIPOLES ARE APPENDED ONLY WHEN PRESENT, after
+        everything else, so a scenario without them keeps the hash it had
+        before they existed. Each dipole contributes its poles, its intensity
+        and its enabled flag, in declaration order.
         """
         digest = hashlib.sha256()
         arrays = [
@@ -359,6 +381,8 @@ class AuthoredData:
         ]
         if self.hard_iron is not None:
             arrays += [self.hard_iron.t, self.hard_iron.values]
+        if self.rest.declared:
+            arrays += [np.asarray([self.rest.before, self.rest.after])]
         for dipole in self.dipoles:
             arrays += [dipole.poles,
                        np.asarray([dipole.intensity, float(dipole.enabled)])]

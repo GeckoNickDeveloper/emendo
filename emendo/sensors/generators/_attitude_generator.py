@@ -64,6 +64,11 @@ class AttitudeGenerator(ABC):
     #: than letting them spend time on keyframes that do nothing.
     AUTHORED_COLUMNS: tuple[str, ...] = ("roll", "pitch", "yaw")
 
+    #: Whether a rest phase may be glued to this generator's ends (C5): only
+    #: one whose angular rate is zero at both ends joins a held pose without a
+    #: step. Checked by GeneratorConfig, reflected by Capabilities.
+    SUPPORTS_REST: bool = False
+
     def __init__(self, data: AuthoredData, config: GeneratorConfig,
                  kinematic: KinematicGenerator | None = None):
         self.data: AuthoredData = data

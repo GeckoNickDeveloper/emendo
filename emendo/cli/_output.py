@@ -211,7 +211,7 @@ def measurement_arrays(measurement) -> dict[str, np.ndarray]:
 
 
 def metadata(*, scenario, profile, truth, report, seed: int,
-             measurement = None) -> dict:
+             measurement = None, sample = None) -> dict:
     """
     Everything §4.8 and §13.4 require, collected from objects that already
     compute it.
@@ -268,6 +268,11 @@ def metadata(*, scenario, profile, truth, report, seed: int,
         "constraints": report.to_dict(),
         "enforce": scenario.limits.enforce,
     }
+
+    # C5. How still the rests are, measured: only when the scenario has one.
+    stillness = None if sample is None else truth.stillness(sample)
+    if stillness is not None:
+        block["rest_stillness"] = stillness
 
     if measurement is not None:
         # Per device (§8.6, §16.5): the three can decimate differently and

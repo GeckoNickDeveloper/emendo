@@ -572,3 +572,42 @@ def test_disabled_dipoles_publish_zeros_and_leave_the_field_alone(files):
 def test_without_dipoles_there_is_no_dipole_array(files):
     arrays, _ = _output.read(_generate(files))
     assert "dipole_magnetic_field" not in arrays
+
+
+
+# ─── C5: rests are still in truth, noisy in the measurements ─────────────────
+
+def _rest_run(files, name = "rest"):
+    scenario = _templates.scenario()
+    authored = scenario["config"]["authored"]
+    t = [10.0 * i / 5 for i in range(6)]
+    authored["position"] = {"t": t, "values": [[2.0 * i, 0.0, 0.0] for i in range(6)]}
+    authored["attitude"] = {"t": t, "values": [[0.0, 0.0, 15.0 * i] for i in range(6)]}
+    authored["rest"] = {"before": 3.0, "after": 2.0}
+    scenario["config"].update(kinematic = "quintic", spline_order = 5,
+                              attitude = "clamped_spline")
+    path = files["dir"] / f"{name}.json"
+    path.write_text(json.dumps(scenario), encoding = "utf-8")
+    assert main(["generate", "-S", str(path), "-I", files["I"],
+                 "--out", str(files["dir"] / name)]) == 0
+    return _output.read(files["dir"] / f"{name}.zip")
+
+
+def test_the_run_metadata_reports_how_still_the_rests_are(files):
+    _, metadata = _rest_run(files)
+    zero = {"peak_angular_rate": 0.0, "peak_acceleration": 0.0}
+    assert metadata["rest_stillness"] == {"before": {"seconds": 3.0, **zero},
+                                          "after": {"seconds": 2.0, **zero}}
+
+
+def test_the_rests_still_have_noise(files):
+    arrays, _ = _rest_run(files)
+    reference = arrays["t_reference"] < 3.0
+    np.testing.assert_array_equal(arrays["ideal_angular_rate"][reference], 0.0)
+    rest = arrays["t_gyroscope"] < 3.0
+    assert np.all(arrays["gyroscope"][rest].std(axis = 0) > 0.0)
+
+
+def test_without_a_rest_there_is_no_stillness(files):
+    _, metadata = _output.read(_generate(files))
+    assert "rest_stillness" not in metadata

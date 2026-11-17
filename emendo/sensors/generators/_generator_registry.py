@@ -45,6 +45,7 @@ from ._cubic_kinematic_generator import CubicKinematicGenerator
 from ._quintic_kinematic_generator import QuinticKinematicGenerator
 from ._spline_attitude_generator import SplineAttitudeGenerator
 from ._velocity_aligned_attitude_generator import VelocityAlignedAttitudeGenerator
+from ._clamped_spline_attitude_generator import ClampedSplineAttitudeGenerator
 from ._anchor_magnetic_generator import AnchorMagneticGenerator
 
 # Implementation
@@ -64,6 +65,7 @@ class GeneratorRegistry:
     _attitude_map: dict[str, type[AttitudeGenerator]] = {
         "spline":           SplineAttitudeGenerator,
         "velocity_aligned": VelocityAlignedAttitudeGenerator,
+        "clamped_spline":   ClampedSplineAttitudeGenerator,
     }
 
     _magnetic_map: dict[str, type[MagneticGenerator]] = {

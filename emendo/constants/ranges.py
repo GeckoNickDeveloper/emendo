@@ -101,7 +101,7 @@ class TimelineRanges:                   # namespace, no instantiation
     [UNSOURCED] — DURATION and KEYFRAME_COUNT ceilings are memory-and-patience
     limits, not physics. MIN_KEYFRAME_SPACING is a float-comparison epsilon.
     """
-    DURATION           = (1.0e-3, 10_000.0)    # s, AuthoredData.duration
+    DURATION           = (1.0e-3, 3_600.0)     # s, AuthoredData.duration, rests included
     KEYFRAME_COUNT     = (2, 10_000)           # per Timeline
 
     # RULING OPEN (§5.4) — the lower bound is 2 because §13.1's corpus includes
@@ -112,6 +112,9 @@ class TimelineRanges:                   # namespace, no instantiation
 
     MIN_KEYFRAME_SPACING = 1.0e-6              # s, strictly-increasing epsilon
 
+    # C5. Each rest phase (Rest.before, Rest.after); 0 is no rest. The total,
+    # rests included, is bounded by DURATION.
+    REST               = (0.0, 3_600.0)        # s
 
     # Hard-iron timeline values (AuthoredData.hard_iron), uT per axis, body
     # frame. Moved from SensorRanges with the field itself: hard iron is

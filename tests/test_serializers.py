@@ -688,3 +688,46 @@ def test_dipoles_must_be_a_list():
     data["config"]["authored"]["dipoles"] = DIPOLES[0]
     with pytest.raises(ConfigurationError, match="list"):
         ScenarioSerializer.from_dict(data)
+
+
+
+# ═══ C5: config.authored.rest ═════════════════════════════════════════════════
+
+def _resting() -> dict:
+    data = scenario_dict()
+    t = [0.0, 0.8, 1.6, 2.4, 3.2, 4.0]
+    data["config"]["authored"]["position"] = {
+        "t": t, "values": [[float(i), 0.0, 0.0] for i in range(6)]}
+    data["config"]["authored"]["attitude"] = {"t": t, "values": [[0.0] * 3] * 6}
+    data["config"].update(kinematic="quintic", spline_order=5,
+                          attitude="clamped_spline")
+    data["config"]["authored"]["rest"] = {"before": 5.0, "after": 2.0}
+    return data
+
+
+def test_a_rest_round_trips():
+    scenario = ScenarioSerializer.from_dict(_resting())
+    written = ScenarioSerializer.to_dict(scenario)
+    assert written["config"]["authored"]["rest"] == {"before": 5.0, "after": 2.0}
+    assert scenario.config.authored.duration == 11.0
+
+
+def test_either_rest_defaults_to_zero():
+    data = _resting()
+    data["config"]["authored"]["rest"] = {"before": 5.0}
+    assert ScenarioSerializer.from_dict(data).config.authored.rest.after == 0.0
+
+
+@pytest.mark.parametrize("rest", [None, {"before": 0.0, "after": 0.0}])
+def test_no_rest_is_omitted(rest):
+    data = scenario_dict()
+    data["config"]["authored"]["rest"] = rest
+    written = ScenarioSerializer.to_dict(ScenarioSerializer.from_dict(data))
+    assert "rest" not in written["config"]["authored"]
+
+
+def test_a_rest_with_an_unknown_key_is_refused():
+    data = _resting()
+    data["config"]["authored"]["rest"] = {"before": 5.0, "durng": 1.0}
+    with pytest.raises(ConfigurationError, match="durng"):
+        ScenarioSerializer.from_dict(data)

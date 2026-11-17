@@ -42,6 +42,9 @@ class SplineAttitudeGenerator(AttitudeGenerator):
     REQUIRES_KINEMATIC = False
     AUTHORED_COLUMNS = ("roll", "pitch", "yaw")
 
+    #: The interpolant. clamped_spline swaps in one with zero end rates.
+    SPLINE = RotationSpline
+
     def __init__(self, data: AuthoredData, config: GeneratorConfig,
                  kinematic: KinematicGenerator | None = None):
         super().__init__(data, config, kinematic)
@@ -57,7 +60,7 @@ class SplineAttitudeGenerator(AttitudeGenerator):
         yaw_pitch_roll = rpy[:, ::-1]                  # -> (yaw, pitch, roll)
         rotations = Rotation.from_euler("ZYX", yaw_pitch_roll, degrees = True)
 
-        self._spline = RotationSpline(data.attitude.t, rotations)
+        self._spline = self.SPLINE(data.attitude.t, rotations)
         self._domain: tuple[float, float] = (
             float(data.attitude.t[0]), float(data.attitude.t[-1])
         )

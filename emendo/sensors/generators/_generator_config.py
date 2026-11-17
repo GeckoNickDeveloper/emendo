@@ -147,3 +147,24 @@ class GeneratorConfig:
                 order = self.spline_order,
                 selector = self.kinematic,
             )
+
+
+        # ── 6. Rest phases (C5) ───────────────────────────────────────────────
+        #
+        # A held pose joins the motion without a step only if both generators
+        # stop at their ends. Each class declares whether it does
+        # (SUPPORTS_REST), so no selector name is written here (§5.3).
+        if self.authored.rest.declared:
+            attitude_cls = GeneratorRegistry.attitude_class(self.attitude)
+            for kind, selector, cls in (("kinematic", self.kinematic, kinematic_cls),
+                                        ("attitude", self.attitude, attitude_cls)):
+                if not cls.SUPPORTS_REST:
+                    supporting = [name for name in getattr(
+                                      GeneratorRegistry, f"{kind}_selectors")()
+                                  if getattr(GeneratorRegistry,
+                                             f"{kind}_class")(name).SUPPORTS_REST]
+                    raise ConfigurationError(
+                        f"a scenario with a rest needs a {kind} generator that "
+                        f"stops at its ends; {selector!r} does not. Use one of "
+                        f"{supporting}."
+                    )
