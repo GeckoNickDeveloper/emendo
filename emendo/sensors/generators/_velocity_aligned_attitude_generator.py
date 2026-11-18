@@ -46,8 +46,8 @@ class VelocityAlignedAttitudeGenerator(AttitudeGenerator):
 
     REST PHASES INCLUDED. The same collapse happens wherever a moving scenario
     pauses: while the body is at rest the attitude is the fallback's, not the
-    one the author meant. Scenarios with rest phases need the "spline" attitude
-    generator.
+    one the author meant. Scenarios with rest phases need an interpolated
+    attitude: "clamped_spline", the only one a declared rest accepts (C5).
 
     Deliberately NOT raised here. "Stationary" is not binary — a trajectory
     moving 1 mm over 10 s is technically moving and practically not — so any

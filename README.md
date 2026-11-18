@@ -75,6 +75,50 @@ The estimator appears in **neither file**. It is chosen at evaluation time, so
 scoring three filters against one run does not require regenerating anything.
 
 ---
+## Rest phases
+
+Most estimators need a still start, and a fair benchmark gives them one. A
+scenario declares it in `config.authored.rest`:
+
+```json
+"rest": {"before": 5.0, "after": 2.0}
+```
+
+The rests sit **outside** the timelines, which still describe the motion alone:
+the first authored pose is held for `before` seconds, the last for `after`, and
+the run lasts `before + motion + after` (at most 3600 s). During a rest the
+body is exactly still — position held, velocity, acceleration, jerk and angular
+rate all zero — while the instruments keep running, so the measurements still
+carry their noise. A hard-iron timeline holds its first and last values too.
+
+**A rest needs generators that stop at their ends**: `quintic` position (its
+clamped ends zero velocity and acceleration) and `clamped_spline` attitude
+(zero angular rate at both ends). The junction is then smooth by construction;
+only jerk steps, and the constraint report shows it. `cubic`, `spline` and
+`velocity_aligned` are refused with a rest: cubic would step the acceleration,
+and `spline` takes its end rates from the first and last chords, so it would
+step the gyroscope.
+
+**Faking a rest with repeated keyframes does not work.** Both interpolants are
+global, so the motion rings back through every repeated keyframe. Measured on
+an 11-keyframe motion with a 5 s fake rest in front of it, away from the
+junction:
+
+| keyframes every | peak \|v\| | peak \|a\| | peak \|ω\| |
+|---|---|---|---|
+| 0.5 s | 0.16 m/s | 0.86 m/s² | 0.49 °/s |
+| 1.0 s | 0.84 m/s | 2.18 m/s² | 2.76 °/s |
+
+A "rest" at 0.09 g is not a rest for a filter's start-up. The only exact fake
+is a scenario whose keyframes are identical throughout, which is no motion at
+all.
+
+Every run with a rest reports how still it actually was: `rest_stillness` in
+the metadata gives, per declared window, its length and the peak angular rate
+and kinematic acceleration measured on the reference grid. With the primitive
+both peaks are exactly zero.
+
+---
 
 ## Install
 
@@ -174,6 +218,7 @@ run.zip
 ├── t_reference.npy   position.npy   velocity.npy
 ├── quat_ref.npy      acc_kinematic_body.npy
 ├── ideal_specific_force.npy  ideal_angular_rate.npy  ideal_magnetic_field.npy
+├── hard_iron.npy      dipole_magnetic_field.npy      (only when declared)
 ├── flags.npy
 ├── t_accelerometer.npy  accelerometer.npy
 ├── t_gyroscope.npy      gyroscope.npy
@@ -185,6 +230,12 @@ The three `ideal_*` arrays are the noiseless body-frame channels on the
 reference grid: what each device would read before noise, offsets, saturation,
 quantisation, filtering and decimation. They are truth, like `quat_ref`, and an
 estimator never sees them.
+
+Two more truth arrays appear only when the scenario declares what they record:
+`hard_iron.npy`, the hard-iron timeline sampled on the reference grid (body
+frame, µT), and `dipole_magnetic_field.npy`, what the scenario's enabled dipoles
+add to the field at the body (ENU, µT). A scenario with a rest also gets
+`rest_stillness` in `metadata.json` (see Rest phases).
 
 Reading one channel does not materialise the rest:
 
