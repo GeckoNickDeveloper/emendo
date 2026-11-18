@@ -68,12 +68,28 @@ class ConfiguredEstimator(Estimator):
         sample 0, so the first measurement is also filtered normally. Skipping
         the step after seeding would give every estimator a free exact answer at
         t[0] and make the convergence metric start one sample late.
+
+        A None CHANNEL is refused unless it is in SKIPPABLE, and the seed needs
+        both vectors: a first sample without accel or mag cannot start a filter.
         """
-        accel = np.asarray(accel, dtype = float).reshape(3)
-        gyro = np.asarray(gyro, dtype = float).reshape(3)
-        mag = np.asarray(mag, dtype = float).reshape(3)
+        given = {"accel": accel, "gyro": gyro, "mag": mag}
+        missing = sorted(name for name, value in given.items() if value is None)
+        unsupported = [name for name in missing if name not in self.SKIPPABLE]
+        if unsupported:
+            raise ValueError(
+                f"{type(self).__name__} cannot update without "
+                f"{', '.join(unsupported)}: its source has no such update"
+            )
+        accel, gyro, mag = (None if value is None
+                            else np.asarray(value, dtype = float).reshape(3)
+                            for value in given.values())
 
         if not self._seeded:
+            if accel is None or mag is None:
+                raise ValueError(
+                    "the first sample must carry accel and mag: the seed is "
+                    "computed from both"
+                )
             self._adopt(seed_attitude(accel, mag, self.magnetic_ref))
             self._seeded = True
 

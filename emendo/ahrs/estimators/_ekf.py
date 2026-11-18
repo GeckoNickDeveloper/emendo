@@ -77,6 +77,13 @@ def _measurement_jacobian(q: np.ndarray, v: np.ndarray) -> np.ndarray:
 class ExtendedKalman(ConfiguredEstimator):
     """Additive EKF on the quaternion, with accelerometer and magnetometer."""
 
+    #: The source has one reduced update (multi-rate scoring): without the
+    #: magnetometer, the 6-axis measurement model, gravity alone. Without the
+    #: accelerometer it returns the prior attitude WITHOUT predicting — a
+    #: guard, not a predict-only step — and it has no path without the
+    #: gyroscope, which drives its prediction.
+    SKIPPABLE = frozenset({"mag"})
+
     A_REF = np.array([0.0, 0.0, 1.0])   # SPECIFIC FORCE at rest. See module docstring.
 
     def __init__(self, *, magnetic_ref: np.ndarray, var_gyr: float = 0.3**2,
@@ -120,7 +127,14 @@ class ExtendedKalman(ConfiguredEstimator):
     def _step(self, dt: float, accel: np.ndarray, gyro: np.ndarray,
               mag: np.ndarray) -> np.ndarray:
         q = self._q
-        measured = np.r_[accel/np.linalg.norm(accel), mag/np.linalg.norm(mag)]
+        if mag is None:                    # the source's 6-axis model
+            measured = accel/np.linalg.norm(accel)
+            references = (self.A_REF,)
+            noise = self._noise[:3, :3]
+        else:
+            measured = np.r_[accel/np.linalg.norm(accel), mag/np.linalg.norm(mag)]
+            references = (self.A_REF, self._m_ref)
+            noise = self._noise
 
         # ── Prediction ────────────────────────────────────────────────────────
         #
@@ -142,10 +156,11 @@ class ExtendedKalman(ConfiguredEstimator):
         # is evaluated on the raw one. That asymmetry is the source's, kept: its
         # Quaternion wrapper normalizes on construction and dhdq does not.
         world_to_body = _dcm(predicted/np.linalg.norm(predicted)).T
-        expected = np.r_[world_to_body @ self.A_REF, world_to_body @ self._m_ref]
-        observation = np.vstack([_measurement_jacobian(predicted, self.A_REF),
-                                 _measurement_jacobian(predicted, self._m_ref)])
-        innovation_covariance = observation @ covariance @ observation.T + self._noise
+        expected = np.concatenate([world_to_body @ reference
+                                   for reference in references])
+        observation = np.vstack([_measurement_jacobian(predicted, reference)
+                                 for reference in references])
+        innovation_covariance = observation @ covariance @ observation.T + noise
         gain = covariance @ observation.T @ np.linalg.inv(innovation_covariance)
 
         self._covariance = (np.identity(4) - gain @ observation) @ covariance

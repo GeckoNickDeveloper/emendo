@@ -37,7 +37,15 @@ from .._quaternions import conjugate, from_matrix, to_matrix, product as _produc
 # Implementation
 class Madgwick(ConfiguredEstimator):
     """Gyroscope integration corrected by one gradient-descent step."""
-
+    
+    #: The source has both reduced updates (multi-rate scoring): without the
+    #: magnetometer its accelerometer-only updateIMU, and without the
+    #: accelerometer gyroscope propagation alone (updateMARG's a_norm == 0
+    #: branch). It has none without the gyroscope: a zero rate returns the
+    #: prior attitude and skips the correction too, a guard rather than an
+    #: update.
+    SKIPPABLE = frozenset({"accel", "mag"})
+    
     def __init__(self, *, magnetic_ref: np.ndarray, gain: float = 0.041):
         """
         gain is the source's MARG default. Its IMU default is 0.033, and a
@@ -69,19 +77,34 @@ class Madgwick(ConfiguredEstimator):
         # Quaternion(q) normalizes on construction; the source wraps its input
         # before doing anything else, so the port does too.
         q = self._q/np.linalg.norm(self._q)
-        m_norm = np.linalg.norm(mag)
-        if m_norm == 0.0:
-            raise ValueError(
-                "magnetometer sample is zero; this filter has no accelerometer-"
-                "only mode here."
-            )
+        if mag is not None:
+            m_norm = np.linalg.norm(mag)
+            if m_norm == 0.0:
+                raise ValueError(
+                    "magnetometer sample is zero; a missing sample is None, "
+                    "which runs the source's accelerometer-only update."
+                )
         if np.linalg.norm(gyro) == 0.0:
             self._q = q
             return self._emit(q)
 
         qDot = 0.5 * _product(q, np.array([0.0, *gyro]))        # (eq. 12)
-        a_norm = np.linalg.norm(accel)
-        if a_norm > 0.0:
+        a_norm = 0.0 if accel is None else np.linalg.norm(accel)
+        if a_norm > 0.0 and mag is None:
+            # The source's updateIMU, at this filter's gain: gravity alone.
+            a = accel/a_norm
+            qw, qx, qy, qz = q/np.linalg.norm(q)
+            f = np.array([2.0*(qx*qz - qw*qy)   - a[0],         # (eq. 25)
+                          2.0*(qw*qx + qy*qz)   - a[1],
+                          2.0*(0.5-qx**2-qy**2) - a[2]])
+            if np.linalg.norm(f) > 0:
+                J = np.array([[-2.0*qy,  2.0*qz, -2.0*qw, 2.0*qx],   # (eq. 26)
+                              [ 2.0*qx,  2.0*qw,  2.0*qz, 2.0*qy],
+                              [ 0.0,    -4.0*qx, -4.0*qy, 0.0   ]])
+                gradient = J.T@f                                # (eq. 34)
+                gradient /= np.linalg.norm(gradient)
+                qDot -= self._gain*gradient                     # (eq. 33)
+        elif a_norm > 0.0:
             a = accel/a_norm
             m = mag/m_norm
             q_m = np.array([0.0, *m]); q_m = q_m/np.linalg.norm(q_m)

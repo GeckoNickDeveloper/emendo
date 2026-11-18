@@ -60,6 +60,11 @@ class SAAM(ConfiguredEstimator):
     def version(self) -> str:
         return "emendo saam 1 (equivalent to ahrs 0.4.0, asserted in tests)"
 
+    #: Memoryless and algebraic (multi-rate scoring): it never reads the
+    #: gyroscope, so a missing gyroscope sample changes nothing. It needs both
+    #: vectors at every instant; there is no update without either.
+    SKIPPABLE = frozenset({"gyro"})
+
     def _adopt(self, quaternion: np.ndarray) -> None:
         """Nothing to seed: this estimator holds no state."""
 

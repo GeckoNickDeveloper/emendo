@@ -76,3 +76,20 @@ class Tiers:                            # namespace, no instantiation
         "live",                 # coarse grid, interactive feedback
         "authoritative",        # output grid, the recorded verdict
     )
+
+
+class Missing:                          # namespace, no instantiation
+    """
+    How evaluate fills the samples a slower sensor did not take (multi-rate
+    scoring, ruling of 17 November 2026). INTERNAL: chosen at evaluation time,
+    recorded in the report, never authored.
+
+    The run is scored on the FASTEST sensor's grid. "repeat" hands every
+    estimator the last sample of a slower channel; "skip" hands it None, and an
+    estimator whose source cannot do without that channel is REFUSED, not
+    scored (Estimator.SKIPPABLE).
+    """
+    MODES = (
+        "repeat",               # the last sample of a slower channel, again
+        "skip",                 # None; refused where the source has no such path
+    )

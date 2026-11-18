@@ -16,9 +16,11 @@ Implemented as compositions rather than four parallel code paths. If `generate`
 computed ground truth differently from `truth`, the two would diverge silently
 and nobody would know which was right.
 
-THREE OVERRIDES EXIST: --seed, --estimator and --dynamic-threshold (§10.3). The
-last is the |acc_kinematic_body| threshold (m/s^2) that splits dynamic_error
-from static_error; its future home is decided with the CLI redesign. No
+FOUR OVERRIDES EXIST: --seed, --estimator, --dynamic-threshold and --missing
+(§10.3). --dynamic-threshold is the |acc_kinematic_body| threshold (m/s^2)
+that splits dynamic_error from static_error; --missing says how a slower
+sensor fills the fastest one's grid (enumerations.Missing). The future home of
+both is decided with the CLI redesign. No
 --frequency, no --kinematic, ever. A run whose parameters came half from a file
 and half from a shell history is not reproducible, and §13.4 makes
 reproducibility the point. Everything else lives in the two files, where it is
@@ -35,6 +37,7 @@ import sys
 from pathlib import Path
 
 from ..errors import EmendoError
+from ..constants import enumerations
 from ..profiles import ProfileSerializer
 from ..scenarios import ScenarioSerializer
 from . import _evaluate, _generate, _report, _studio, _truth
@@ -89,6 +92,9 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("run", type = Path)
     evaluate.add_argument("-E", "--estimator", action = "append", required = True,
                           dest = "estimators", type = _evaluate.estimator_name)
+    evaluate.add_argument("--missing", choices = enumerations.Missing.MODES,
+                          default = enumerations.Missing.MODES[0],
+                          help = "how a slower channel fills the fastest grid")
     evaluate.add_argument("--dynamic-threshold", type = float, default = 1.0,
                           metavar = "M_S2",
                           help = "m/s^2 above which a sample counts as dynamic; "
@@ -105,6 +111,8 @@ def build_parser() -> argparse.ArgumentParser:
                        dest = "estimators", type = _evaluate.estimator_name)
     whole.add_argument("--seed", type = int, default = 0)
     whole.add_argument("--dynamic-threshold", type = float, default = 1.0)
+    whole.add_argument("--missing", choices = enumerations.Missing.MODES,
+                    default = enumerations.Missing.MODES[0])
     whole.add_argument("--out", type = Path, required = True)
     whole.add_argument("--keep-run", action = "store_true",
                        help = "also write the .zip, not just the report")
@@ -176,6 +184,7 @@ def _dispatch(arguments) -> int:
         report = _evaluate.command(
             arguments.run, arguments.estimators,
             dynamic_threshold = arguments.dynamic_threshold,
+            missing = arguments.missing,
         )
         print(_report.summarize(report))
         if arguments.out:
@@ -198,6 +207,7 @@ def _dispatch(arguments) -> int:
             report = _evaluate.command(
                 written, arguments.estimators,
                 dynamic_threshold = arguments.dynamic_threshold,
+                missing = arguments.missing,
             )
             print(_report.summarize(report))
             print(_report.write(report, arguments.out))

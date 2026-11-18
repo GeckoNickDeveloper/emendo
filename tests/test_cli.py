@@ -303,7 +303,7 @@ def test_a_scenario_emendo_rejects_is_exit_2_naming_the_file(files, capsys):
     assert "broken.json" in capsys.readouterr().err
 
 
-# ─── evaluate: grid alignment (B1 / C1) ───────────────────────────────────────
+# ─── evaluate: multi-rate grid (B1 / C1, then multi-rate scoring) ───────────
 
 _SENSORS = ("accelerometer", "gyroscope", "magnetometer")
 
@@ -313,8 +313,7 @@ def _stamped_run(files, oversampling, decimations, name = "aligned"):
     A generated run whose every value array is replaced by its own time column.
 
     Real grids, from the real device pipeline; fake values. After alignment
-    every column of every aligned array must then equal t, which is the whole
-    claim: the sample picked is the sample at that time.
+    every value says WHICH sample was picked, which is the whole claim.
     """
     profile = _templates.profile()
     profile["config"]["sampling"]["oversampling"] = oversampling
@@ -333,39 +332,51 @@ def _stamped_run(files, oversampling, decimations, name = "aligned"):
     return arrays
 
 
-@pytest.mark.parametrize("oversampling, decimations", [
-    (1, (1, 1, 1)),
-    (10, (1, 1, 1)),
-    (4, (2, 2, 2)),
-    (1, (1, 2, 1)),
-    (1, (1, 1, 2)),
-    (1, (2, 4, 1)),
-    (4, (2, 4, 1)),
-    (1, (3, 3, 3)),            # 3 does not divide the record: the tail is dropped
-])
-def test_every_aligned_column_is_sampled_at_t(files, oversampling, decimations):
-    t, *columns = _evaluate.align(_stamped_run(files, oversampling, decimations))
-    for array in columns:
-        assert array.shape[0] == t.size
+GRIDS = [(1, (1, 1, 1)), (10, (1, 1, 1)), (4, (2, 2, 2)), (1, (1, 2, 1)),
+         (1, (1, 1, 2)), (1, (2, 4, 1)), (4, (2, 4, 1)), (1, (2, 3, 1)),
+         (1, (3, 3, 3))]       # 3 does not divide the record: the tail is dropped
+
+
+@pytest.mark.parametrize("oversampling, decimations", GRIDS)
+def test_repeat_hands_on_each_channels_latest_sample(files, oversampling,
+                                                     decimations):
+    arrays = _stamped_run(files, oversampling, decimations)
+    t, *channels, quat_ref, acceleration = _evaluate.align(arrays, "repeat")
+    fastest = min(_SENSORS, key = lambda s: arrays[f"t_{s}"][1])
+    np.testing.assert_array_equal(t, arrays[f"t_{fastest}"])
+    for sensor, values in zip(_SENSORS, channels):
+        own = arrays[f"t_{sensor}"]
+        latest = own[np.searchsorted(own, t + 1e-9, side = "right") - 1]
+        np.testing.assert_allclose(values, np.repeat(latest[:, None], 3, axis = 1),
+                                   rtol = 0, atol = 1e-9)
+    for array in (quat_ref, acceleration):
         np.testing.assert_allclose(array, np.repeat(t[:, None], array.shape[1],
                                                     axis = 1), rtol = 0, atol = 1e-9)
 
 
-def test_the_slowest_channel_sets_the_grid(files):
-    arrays = _stamped_run(files, 1, (1, 2, 1))
+@pytest.mark.parametrize("oversampling, decimations", GRIDS)
+def test_skip_marks_every_sample_not_taken(files, oversampling, decimations):
+    arrays = _stamped_run(files, oversampling, decimations)
+    t, *channels, _, _ = _evaluate.align(arrays, "skip")
+    for sensor, values in zip(_SENSORS, channels):
+        taken = ~np.isnan(values).any(axis = 1)
+        assert taken.sum() == arrays[f"t_{sensor}"].size
+        np.testing.assert_allclose(values[taken][:, 0], t[taken], rtol = 0,
+                                   atol = 1e-9)
+        np.testing.assert_allclose(t[taken], arrays[f"t_{sensor}"], rtol = 0,
+                                   atol = 1e-9)
+
+
+def test_the_fastest_channel_sets_the_grid(files):
+    arrays = _stamped_run(files, 1, (2, 1, 2))
     t, *_ = _evaluate.align(arrays)
     np.testing.assert_array_equal(t, arrays["t_gyroscope"])
 
 
-@pytest.mark.parametrize("decimations", [(2, 3, 1), (3, 2, 1), (1, 2, 3)])
+@pytest.mark.parametrize("decimations", [(2, 3, 2), (3, 2, 2), (2, 2, 3)])
 def test_grids_that_do_not_nest_are_refused(files, decimations):
-    with pytest.raises(ConfigurationError, match = "decimation"):
+    with pytest.raises(ConfigurationError, match = "decimation") as caught:
         _evaluate.align(_stamped_run(files, 1, decimations))
-
-
-def test_the_refusal_never_says_rate_divisor(files):
-    with pytest.raises(ConfigurationError) as caught:
-        _evaluate.align(_stamped_run(files, 1, (2, 3, 1)))
     assert "rate_divisor" not in str(caught.value)
 
 
@@ -376,7 +387,86 @@ def test_a_reference_that_does_not_nest_is_refused(files):
         _evaluate.align(arrays)
 
 
+def test_an_unknown_missing_mode_is_refused(files):
+    with pytest.raises(ConfigurationError, match = "missing"):
+        _evaluate.align(_stamped_run(files, 1, (1, 1, 1)), "interpolate")
 
+
+# ─── evaluate: skip refuses what a source cannot do without ───────────────────
+
+ALL = ["complementary", "madgwick", "ekf", "mahony", "saam"]
+
+
+def _multirate(files, decimations, name):
+    profile = _templates.profile()
+    for sensor, decimation in zip(_SENSORS, decimations):
+        profile["config"][sensor]["decimation"] = decimation
+    path = files["dir"] / f"{name}.json"
+    path.write_text(json.dumps(profile), encoding = "utf-8")
+    assert main(["generate", "-S", files["S"], "-I", str(path),
+                 "--out", str(files["dir"] / name)]) == 0
+    return files["dir"] / f"{name}.zip"
+
+
+@pytest.mark.parametrize("decimations, refused", [
+    ((1, 1, 2), {"complementary": "mag", "saam": "mag"}),
+    ((2, 1, 1), {"complementary": "accel", "saam": "accel", "ekf": "accel"}),
+    ((1, 2, 1), {"complementary": "gyro", "madgwick": "gyro", "ekf": "gyro",
+                 "mahony": "gyro"}),
+])
+def test_skip_refuses_exactly_what_each_source_lacks(files, decimations, refused):
+    report = _evaluate.command(_multirate(files, decimations, "skip"), ALL,
+                               missing = "skip")
+    for name, result in report["estimators"].items():
+        if name in refused:
+            assert result == {"version": result["version"],
+                              "refused": f"skip unsupported: {refused[name]}"}
+        else:
+            assert "refused" not in result and "total" in result
+
+
+def test_repeat_scores_everyone(files):
+    report = _evaluate.command(_multirate(files, (1, 2, 2), "repeat"), ALL)
+    assert all("total" in result for result in report["estimators"].values())
+
+
+def test_on_one_grid_skip_and_repeat_are_the_same(files):
+    run = _generate(files)
+    skip = _evaluate.command(run, ALL, missing = "skip")["estimators"]
+    repeat = _evaluate.command(run, ALL, missing = "repeat")["estimators"]
+    # Through JSON: a convergence_time that never happened is NaN, and
+    # NaN != NaN in a plain dict comparison.
+    assert json.dumps(skip, sort_keys = True) == json.dumps(repeat, sort_keys = True)
+
+
+def test_the_report_records_the_mode_and_every_delay(files):
+    run = _multirate(files, (1, 1, 2), "delays")
+    report = _evaluate.command(run, ["madgwick"], missing = "skip")
+    _, metadata = _output.read(run)
+    assert report["missing"] == "skip"
+    assert report["group_delay"] == {
+        sensor: metadata["devices"][sensor]["group_delay_seconds"]
+        for sensor in _SENSORS}
+
+
+def test_the_cli_passes_missing_through_and_shows_refusals(files, capsys):
+    run = _multirate(files, (1, 1, 2), "cli")
+    out = files["dir"] / "cli_report"
+    assert main(["evaluate", str(run), "-E", "saam", "-E", "madgwick",
+                 "--missing", "skip", "--out", str(out)]) == 0
+    assert "refused (skip unsupported: mag)" in capsys.readouterr().out
+    written = json.loads((files["dir"] / "cli_report.json").read_text())
+    assert written["missing"] == "skip"
+    assert written["estimators"]["saam"]["refused"] == "skip unsupported: mag"
+
+
+def test_an_unknown_missing_mode_is_an_argparse_error(files):
+    with pytest.raises(SystemExit):
+        main(["evaluate", str(_generate(files)), "-E", "saam",
+              "--missing", "interpolate"])
+        
+        
+        
 # ─── python -m emendo.cli (C11) ───────────────────────────────────────────────
 
 def _module(*arguments):

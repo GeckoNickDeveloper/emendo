@@ -65,6 +65,11 @@ def _tilt_and_heading(accel: np.ndarray, mag: np.ndarray) -> np.ndarray:
 class Complementary(ConfiguredEstimator):
     """Euler-domain blend of integrated gyroscope and algebraic tilt."""
 
+    #: None (multi-rate scoring). The source is batch-only and fixes its mode
+    #: for the whole run; it has no per-sample update without a channel, and
+    #: its magnetometer-free mode never propagates yaw at all.
+    SKIPPABLE = frozenset()
+
     def __init__(self, *, magnetic_ref: np.ndarray, gain: float = 0.9):
         """
         gain weights the GYROSCOPE prediction, so 0.9 means "trust integration,

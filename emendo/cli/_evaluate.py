@@ -26,7 +26,7 @@ import numpy as np
 
 from .. import metrics
 from ..ahrs import EstimatorRegistry
-from ..constants import ranges
+from ..constants import enumerations, ranges
 from ..errors import ConfigurationError
 from . import _output
 
@@ -100,48 +100,94 @@ def _subsample(name: str, values: np.ndarray, t_from: np.ndarray,
     return values[::step][:t.size]
 
 
-def align(arrays: dict) -> tuple:
+#: Device name -> the estimator's name for the same channel.
+_CHANNELS = {"accelerometer": "accel", "gyroscope": "gyro",
+             "magnetometer": "mag"}
+
+
+def _onto(name: str, values: np.ndarray, t_from: np.ndarray, t: np.ndarray,
+          missing: str) -> np.ndarray:
+    """
+    A slower channel placed on the fastest grid t.
+
+    Every sample it took must sit on t (to GRID_ALIGNMENT); a channel that does
+    not nest is refused, never interpolated. Between its samples: the last one
+    again ("repeat"), or NaN ("skip"), which Estimator.run hands on as None.
+    """
+    tolerance = ranges.Epsilons.GRID_ALIGNMENT
+    index = np.clip(np.searchsorted(t, t_from - tolerance), 0, t.size - 1)
+    if not np.allclose(t[index], t_from, rtol = 0.0, atol = tolerance):
+        raise ConfigurationError(
+            f"{name} ({t_from.size} samples) does not nest in the fastest "
+            f"channel's grid ({t.size} samples); scoring would require "
+            f"interpolation. Use decimation values that divide one another."
+        )
+    if missing == "skip":
+        out = np.full((t.size, values.shape[1]), np.nan)
+        out[index] = values
+        return out
+    latest = np.searchsorted(t_from, t + tolerance, side = "right") - 1
+    return values[latest]
+
+
+def align(arrays: dict, missing: str = "repeat") -> tuple:
     """
     Put the three channels and the reference on one grid.
 
     Returns (t, accel, gyro, mag, quat_ref, acc_kinematic_body).
 
-    THE SLOWEST CHANNEL WINS. Each device grid is oversampled_rate / integer, so
-    when the decimations divide one another the grids nest: the coarsest is a
-    subset of every other, and of the reference. Aligning to it is exact
-    SUBSAMPLING — no interpolation, no invented samples, no filter applied
-    twice. Grids that do not nest are refused (_subsample).
+    THE FASTEST CHANNEL WINS (multi-rate scoring, ruling of 17 November 2026).
+    The run is scored at the rate the fastest sensor actually sampled, so no
+    measurement is thrown away; a slower channel fills the instants it did not
+    sample according to `missing` (enumerations.Missing): its last sample
+    again, or NaN for "skip". Nothing is interpolated: each channel's own
+    samples must sit on the fastest grid, and the reference is subsampled onto
+    it exactly (_subsample).
 
-    The alternative, upsampling to the fastest, would interpolate measurements
-    the instrument never took. For an estimator that is strictly worse: it
-    smooths noise the filter is supposed to see.
-
-    INTERIM. Superseded by multi-rate scoring, which evaluates at the fastest
-    rate instead (change instructions, 17 November 2026).
-
-    GROUP DELAY IS NOT CORRECTED (§8.3, §10.5). Index i of a channel
-    corresponds to index i*d of the reference NOMINALLY; the measurement lags by
-    the device's filter delay, which is in the metadata. Left alone because the
-    lag is common-mode within a comparison — every estimator on the same run
-    sees it, so rankings are unaffected — and because correcting it here would
-    bake one analyst's choice into every result.
+    GROUP DELAY IS NOT CORRECTED (§8.3, §10.5, ruling). Each measurement lags
+    by its device's filter delay; that is intended, stays in the data, and the
+    report records each sensor's delay beside the scores.
     """
-    channels = ("accelerometer", "gyroscope", "magnetometer")
-    slowest = max(channels, key = lambda name: _interval(arrays[f"t_{name}"]))
-    t = arrays[f"t_{slowest}"]
+    if missing not in enumerations.Missing.MODES:
+        raise ConfigurationError(
+            f"missing must be one of {enumerations.Missing.MODES}; "
+            f"got {missing!r}"
+        )
+    devices = tuple(_CHANNELS)
+    fastest = min(devices, key = lambda name: _interval(arrays[f"t_{name}"]))
+    t = arrays[f"t_{fastest}"]
 
-    aligned = [_subsample(name, arrays[name], arrays[f"t_{name}"], t)
-               for name in channels]
+    placed = [_onto(name, arrays[name], arrays[f"t_{name}"], t, missing)
+              for name in devices]
     t_reference = arrays["t_reference"]
     quat_ref = _subsample("reference", arrays["quat_ref"], t_reference, t)
     acceleration = _subsample("reference", arrays["acc_kinematic_body"],
                               t_reference, t)
 
-    return (t, *aligned, quat_ref, acceleration)
+    return (t, *placed, quat_ref, acceleration)
+
+
+def refusal(estimator, accel: np.ndarray, gyro: np.ndarray,
+            mag: np.ndarray) -> str | None:
+    """
+    Why `estimator` cannot be scored on these channels, or None if it can.
+
+    A channel with missing samples (NaN rows, "skip") that the estimator's
+    SOURCE has no update without is a comparison that cannot be made fairly,
+    so it is not made: the estimator is reported as refused, with no scores.
+    """
+    sparse = [label for label, values in (("accel", accel), ("gyro", gyro),
+                                          ("mag", mag))
+              if np.isnan(values).any()]
+    unsupported = [label for label in sparse
+                   if label not in estimator.SKIPPABLE]
+    if not unsupported:
+        return None
+    return f"skip unsupported: {', '.join(unsupported)}"
 
 
 def command(run: Path, estimators: list[str],
-            dynamic_threshold: float = 1.0) -> dict:
+            dynamic_threshold: float = 1.0, missing: str = "repeat") -> dict:
     """
     Score one or more estimators against a run. Returns a report dict.
 
@@ -158,12 +204,16 @@ def command(run: Path, estimators: list[str],
             f"Use `emendo generate` to produce a run with device outputs."
         )
 
-    t, accel, gyro, mag, quat_ref, acceleration = align(arrays)
+    t, accel, gyro, mag, quat_ref, acceleration = align(arrays, missing)
     magnetic_ref = magnetic_reference(run, metadata)
 
     results = {}
     for name in estimators:
         estimator = EstimatorRegistry.resolve(name)(magnetic_ref = magnetic_ref)
+        refused = refusal(estimator, accel, gyro, mag)
+        if refused is not None:
+            results[name] = {"version": estimator.version, "refused": refused}
+            continue
         q_est = estimator.run(t, accel, gyro, mag)
 
         total = metrics.attitude_error(q_est, quat_ref)
@@ -208,5 +258,10 @@ def command(run: Path, estimators: list[str],
         "seed": metadata["seed"],
         "constraints": metadata["constraints"],
         "enforce": metadata["enforce"],
+        # Multi-rate scoring: how slower channels were filled, and each
+        # sensor's anti-alias delay, which stays in the data uncompensated.
+        "missing": missing,
+        "group_delay": {name: metadata["devices"][name]["group_delay_seconds"]
+                        for name in _CHANNELS},
         "estimators": results,
     }

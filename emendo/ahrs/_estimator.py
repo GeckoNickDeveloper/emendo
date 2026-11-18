@@ -20,12 +20,17 @@ interface and the batch one is a convenience over it. Implementing run directly
 and leaving update unimplemented would make the estimator unusable in the
 streaming case a real deployment has.
 
-ONE GRID (v1). run takes three channels already on the SAME timebase. §8.6 lets
+ONE GRID. run takes three channels already on the SAME timebase. §8.6 lets
 the three devices decimate differently, so a published run may carry three
 grids; reconciling them is the caller's job, because only the caller knows
 whether to interpolate, subsample or drop. An estimator silently resampling its
 own inputs would make two filters incomparable for reasons unrelated to
 filtering.
+
+A MISSING SAMPLE IS None (multi-rate scoring). On the fastest sensor's grid a
+slower channel has no sample at most instants; evaluate may hand the estimator
+None there. An estimator accepts None only for the channels its SOURCE can do
+without — declared in SKIPPABLE, never invented here — and refuses the rest.
 """
 
 # Imports
@@ -43,6 +48,12 @@ class Estimator(ABC):
     IS its state — that is what filtering means. reset() exists so one instance
     can be reused across runs without the previous run leaking into the next.
     """
+
+    #: The channels ("accel", "gyro", "mag") update() may receive as None:
+    #: those the ORIGINAL algorithm has an update without. Empty by default —
+    #: an estimator that has not said otherwise needs every channel every time,
+    #: and evaluate refuses to score it on a run where one is missing.
+    SKIPPABLE: frozenset[str] = frozenset()
 
     @property
     @abstractmethod
@@ -88,6 +99,9 @@ class Estimator(ABC):
         time would make every implementation compute the difference itself and
         disagree about what to do at the first sample.
 
+        A CHANNEL MAY BE None — no new sample at this instant — only if it is
+        in SKIPPABLE; the implementation must refuse any other.
+
         RETURNS world->body, matching conventions.Quaternions.DIRECTION and
         therefore matching Reference.quat_ref. An estimator returning body->world
         would produce a plausible error curve that is simply the conjugate — the
@@ -114,6 +128,8 @@ class Estimator(ABC):
 
         ONE GRID. All three channels must already share `t` — see the module
         docstring for why this is the caller's problem and not the estimator's.
+        
+        A row of NaN marks a missing sample and reaches update() as None.
         """
         t = np.asarray(t, dtype = float)
         accel = np.atleast_2d(np.asarray(accel, dtype = float))
@@ -143,5 +159,11 @@ class Estimator(ABC):
 
         out = np.empty((n, 4), dtype = float)
         for i in range(n):
-            out[i] = self.update(float(steps[i]), accel[i], gyro[i], mag[i])
+            out[i] = self.update(float(steps[i]), _sample(accel[i]),
+                                 _sample(gyro[i]), _sample(mag[i]))
         return out
+
+
+def _sample(row: np.ndarray) -> np.ndarray | None:
+    """One channel's row, or None where the caller marked it missing (NaN)."""
+    return None if np.isnan(row).any() else row

@@ -559,3 +559,140 @@ def test_saam_matches_ahrs_sample_for_sample():
                          az*mD - ax*mN-mz])
         ours /= np.linalg.norm(ours)
         assert np.array_equal(ours, library.estimate(-accel, mag))
+        
+
+
+# ═══ Multi-rate scoring: what each source can do without ══════════════════════
+
+def test_each_estimator_declares_what_its_source_can_do_without():
+    declared = {name: EstimatorRegistry.resolve(name).SKIPPABLE
+                for name in EstimatorRegistry.names()}
+    assert declared == {"complementary": frozenset(),
+                        "madgwick": frozenset({"accel", "mag"}),
+                        "ekf": frozenset({"mag"}),
+                        "mahony": frozenset({"accel", "mag"}),
+                        "saam": frozenset({"gyro"})}
+    assert Estimator.SKIPPABLE == frozenset()
+
+
+@pytest.mark.parametrize("cls, channel", [
+    (Complementary, "mag"), (ExtendedKalman, "accel"), (ExtendedKalman, "gyro"),
+    (Madgwick, "gyro"), (Mahony, "gyro"), (SAAM, "accel"), (SAAM, "mag"),
+])
+def test_a_channel_the_source_needs_is_refused_as_none(cls, channel):
+    ref = field(0.0)
+    estimator = cls(magnetic_ref = ref)
+    accel, gyro, mag = static_channels(truth(10.0, 5.0, -5.0), ref, 2)
+    estimator.update(0.01, accel[0], gyro[0], mag[0])
+    sample = {"accel": accel[1], "gyro": gyro[1], "mag": mag[1], channel: None}
+    with pytest.raises(ValueError, match = f"cannot update without {channel}"):
+        estimator.update(0.01, **sample)
+
+
+@pytest.mark.parametrize("cls", [Madgwick, Mahony, ExtendedKalman])
+def test_the_first_sample_must_carry_both_vectors(cls):
+    ref = field(0.0)
+    accel, gyro, _ = static_channels(truth(0.0, 0.0, 0.0), ref, 1)
+    with pytest.raises(ValueError, match = "first sample"):
+        cls(magnetic_ref = ref).update(0.01, accel[0], gyro[0], None)
+
+
+def test_run_hands_a_nan_row_on_as_none():
+    ref = field(0.0)
+    accel, gyro, mag = static_channels(truth(30.0, 10.0, 5.0), ref, 6)
+    gyro = gyro + 0.05
+    sparse = mag.copy()
+    sparse[1::2] = np.nan
+    by_run = Madgwick(magnetic_ref = ref).run(np.arange(6) * 0.01, accel, gyro,
+                                              sparse)
+    stepper = Madgwick(magnetic_ref = ref)
+    by_hand = [stepper.update(0.01, accel[i], gyro[i],
+                              None if i % 2 else mag[i]) for i in range(6)]
+    np.testing.assert_array_equal(by_run, np.array(by_hand))
+
+
+def _interleaved_channels(seed):
+    rng = np.random.default_rng(seed)
+    n, dt = 600, 0.01
+    ref = np.array([4.0, 24.0, -43.0])
+    gyro = rng.normal(0.0, 0.4, (n, 3))
+    accel = rng.normal(0.0, 0.3, (n, 3)) + np.array([0.0, 0.0, GRAVITY])
+    mag = rng.normal(0.0, 0.6, (n, 3)) + ref
+    return n, dt, ref, gyro, accel, mag
+
+
+@pytest.mark.integration
+def test_madgwick_reduced_updates_match_ahrs():
+    """Full, magnetometer-free (updateIMU at the same gain) and accelerometer-
+    free (updateMARG with a zero accelerometer) updates, interleaved."""
+    import ahrs
+    n, dt, ref, gyro, accel, mag = _interleaved_channels(13)
+    q0 = np.array([0.5, 0.5, -0.5, 0.5])
+    library = ahrs.filters.Madgwick(gain = 0.041)
+    estimator = Madgwick(magnetic_ref = ref)
+    estimator._q = q0.copy()
+    estimator._seeded = True
+    theirs = q0.copy()
+    for i in range(n):
+        if i % 3 == 0:
+            theirs = library.updateMARG(theirs, gyro[i], accel[i], mag[i], dt = dt)
+            estimator._step(dt, accel[i], gyro[i], mag[i])
+        elif i % 3 == 1:
+            theirs = library.updateIMU(theirs, gyro[i], accel[i], dt = dt)
+            estimator._step(dt, accel[i], gyro[i], None)
+        else:
+            theirs = library.updateMARG(theirs, gyro[i], np.zeros(3), mag[i], dt = dt)
+            estimator._step(dt, None, gyro[i], mag[i])
+        assert np.array_equal(estimator._q, np.asarray(theirs))
+
+
+@pytest.mark.integration
+def test_mahony_reduced_updates_match_ahrs():
+    import ahrs
+    n, dt, ref, gyro, accel, mag = _interleaved_channels(4)
+    q0 = np.array([0.5, 0.5, -0.5, 0.5])
+    library = ahrs.filters.Mahony(k_P = 1.0, k_I = 0.3)
+    estimator = Mahony(magnetic_ref = ref)
+    estimator._q = q0.copy()
+    estimator._bias = np.zeros(3)
+    estimator._seeded = True
+    theirs = q0.copy()
+    for i in range(n):
+        if i % 3 == 0:
+            theirs = np.asarray(library.updateMARG(theirs, gyro[i], accel[i],
+                                                   mag[i], dt = dt))
+            estimator._step(dt, accel[i], gyro[i], mag[i])
+        elif i % 3 == 1:
+            theirs = np.asarray(library.updateIMU(theirs, gyro[i], accel[i], dt = dt))
+            estimator._step(dt, accel[i], gyro[i], None)
+        else:
+            theirs = np.asarray(library.updateMARG(theirs, gyro[i], np.zeros(3),
+                                                   mag[i], dt = dt))
+            estimator._step(dt, None, gyro[i], mag[i])
+        assert np.array_equal(estimator._q, theirs)
+    assert np.array_equal(estimator._bias, library.b)
+
+
+@pytest.mark.integration
+def test_ekf_six_axis_update_matches_ahrs():
+    """The library picks its measurement model from `self.mag`, so it is set
+    per sample; the port picks it from the argument."""
+    import ahrs
+    from emendo.ahrs import conjugate
+    n, dt, ref, gyro, accel, mag = _interleaved_channels(7)
+    q0 = Rotation.random(random_state = 11).as_quat(scalar_first = True)
+    library = ahrs.filters.EKF(frequency = 1.0/dt, frame = "ENU",
+                               magnetic_ref = ref, q0 = q0)
+    ported = ExtendedKalman(magnetic_ref = ref)
+    ported._adopt(conjugate(q0))
+    theirs = q0.copy()
+    for i in range(n):
+        if i % 2 == 0:
+            library.mag = np.zeros((2, 3))
+            theirs = library.update(theirs, gyro[i], -accel[i], mag[i], dt = dt)
+            ours = conjugate(ported._step(dt, accel[i], gyro[i], mag[i]))
+        else:
+            library.mag = None
+            theirs = library.update(theirs, gyro[i], -accel[i], None, dt = dt)
+            ours = conjugate(ported._step(dt, accel[i], gyro[i], None))
+        assert np.array_equal(ours, theirs)

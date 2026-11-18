@@ -38,6 +38,8 @@ def to_degrees(report: dict) -> dict:
     out["angle_units"] = "deg"
 
     for name, result in out["estimators"].items():
+        if "refused" in result:                 # no scores to convert
+            continue
         for key in ANGLE_KEYS:
             result[key] = {stat: float(np.degrees(value))
                            for stat, value in result[key].items()}
@@ -83,6 +85,9 @@ def summarize(report: dict) -> str:
 
     for name, result in degrees["estimators"].items():
         row = "  " + f"{name}".ljust(16)
+        if "refused" in result:
+            lines.append(row + f"refused ({result['refused']})")
+            continue
         row += "".join(f"{result['total'][column]:10.3f}"
                        for column in metrics.ORDER)
         convergence = result["convergence_time"]

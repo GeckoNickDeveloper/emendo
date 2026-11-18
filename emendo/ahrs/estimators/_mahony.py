@@ -37,6 +37,12 @@ from .._quaternions import conjugate, from_matrix, product, to_matrix
 class Mahony(ConfiguredEstimator):
     """Proportional-integral correction on the gyroscope rate."""
 
+    #: The source has both reduced updates (multi-rate scoring): without the
+    #: magnetometer its updateIMU, the correction from gravity alone; without
+    #: the accelerometer the raw gyroscope rate, bias estimate frozen
+    #: (updateMARG's a_norm == 0 branch). None without the gyroscope.
+    SKIPPABLE = frozenset({"accel", "mag"})
+
     def __init__(self, *, magnetic_ref: np.ndarray, k_P: float = 1.0,
                  k_I: float = 0.3):
         """
@@ -76,13 +82,19 @@ class Mahony(ConfiguredEstimator):
             return self._emit(q)
 
         omega = np.copy(gyro)
-        a_norm = np.linalg.norm(accel)
-        if a_norm > 0.0:
+        a_norm = 0.0 if accel is None else np.linalg.norm(accel)
+        if a_norm > 0.0 and mag is None:
+            # The source's updateIMU: gravity alone drives the correction.
+            v_a = to_matrix(q).T@np.array([0.0, 0.0, 1.0])  # expected gravity
+            omega_mes = np.cross(accel/a_norm, v_a)          # (eqs. 32c, 48a)
+            self._bias = self._bias + (-self._k_i*omega_mes)*dt   # (eqs. 32b, 48c)
+            omega = omega - self._bias + self._k_p*omega_mes      # (eq. 48b)
+        elif a_norm > 0.0:
             m_norm = np.linalg.norm(mag)
             if m_norm == 0.0:
                 raise ValueError(
-                    "magnetometer sample is zero; this filter has no "
-                    "accelerometer-only mode here."
+                    "magnetometer sample is zero; a missing sample is None, "
+                    "which runs the source's accelerometer-only update."
                 )
             a = np.copy(accel)/a_norm
             m = np.copy(mag)/m_norm
