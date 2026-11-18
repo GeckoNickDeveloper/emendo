@@ -66,6 +66,24 @@ class MagneticGenerator(ABC):
         rather than a new interface.
         """
 
+    def elements(self) -> dict:
+        """
+        The undisturbed field at the anchor as an author reads it (C13):
+        {"strength" (uT), "declination" (rad, east of north positive), "dip"
+        (rad, below the horizon positive), "blackout", "caution"}.
+
+        From the AMBIENT field at the origin — the field every estimator is
+        told to expect — so the scenario's dipoles never move these figures.
+        Radians, like every published angle (§5.7); a frontend converts.
+        """
+        east, north, up = self.ambient(np.zeros((1, 3)))[0]
+        horizontal = float(np.hypot(east, north))
+        return {"strength": float(np.linalg.norm([east, north, up])),
+                "declination": float(np.arctan2(east, north)),
+                "dip": float(np.arctan2(-up, horizontal)),
+                "blackout": bool(self.in_blackout_zone),
+                "caution": bool(self.in_caution_zone)}
+
     def disturbance(self, position) -> np.ndarray | None:
         """
         (N,3) ENU microtesla from every ENABLED dipole, or None when the

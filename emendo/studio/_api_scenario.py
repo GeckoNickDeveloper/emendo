@@ -5,10 +5,11 @@ The scenario's own endpoints (api v2 §6).
     PUT  /api/scenario/active/generators   ?render   -> {trajectory, unsaved}
     PUT  /api/scenario/active/rest         ?render   -> {trajectory, unsaved}
     PUT  /api/scenario/active/limits                 -> {limits, unsaved}
-    PUT  /api/scenario/active/location               -> {location, unsaved}
+    PUT  /api/scenario/active/location               -> {location, field, unsaved}
     PUT  /api/scenario/active/dipoles                -> {dipoles, unsaved}
     PUT  /api/scenario/active/metadata               -> {metadata, unsaved}
     GET  /api/scenario/active/trajectory   ?render   -> {trajectory}
+    GET  /api/scenario/active/field                  -> {field}
     GET  /api/scenario/active/report       ?render   -> Report
 
 ONE ENDPOINT PER KIND OF CHANGE. A drag frame sends one timeline edit and gets
@@ -43,7 +44,7 @@ from flask import Flask, jsonify, request
 from . import _api as api
 from . import _dto as dto
 from ._errors import ErrorCode
-from ._solve import FAST_FREQUENCY, authored_frequency, report, solve
+from ._solve import FAST_FREQUENCY, authored_frequency, field, report, solve
 from ._store import PROFILE, SCENARIO
 
 # Implementation
@@ -56,6 +57,7 @@ def register(app: Flask) -> None:
     api.route(app, "/api/scenario/active/rest", _rest, "PUT")
     api.route(app, "/api/scenario/active/limits", _limits, "PUT")
     api.route(app, "/api/scenario/active/location", _location, "PUT")
+    api.route(app, "/api/scenario/active/field", _field, "GET")
     api.route(app, "/api/scenario/active/dipoles", _dipoles, "PUT")
     api.route(app, "/api/scenario/active/metadata", _metadata, "PUT")
     api.route(app, "/api/scenario/active/trajectory", _trajectory)
@@ -185,7 +187,7 @@ def _limits():
 
 def _location():
     """Where and when. Changes gravity and the magnetic field, which show in an
-    `authored` trajectory."""
+    `authored` trajectory; the anchor field's elements come back at once (C13)."""
     body = api.body(dto.Location)
 
     def change(data: dict) -> None:
@@ -197,7 +199,25 @@ def _location():
     authored = view["config"]["authored"]
     return jsonify(location = {"anchor": authored["anchor"],
                                "date": authored["date"]},
-                   unsaved = unsaved)
+                   field = _active_field(), unsaved = unsaved)
+
+
+def _active_field() -> dict:
+    """The active scenario's anchor-field elements, under the lock."""
+    store = api.store()
+    with store.lock:
+        slot = store.slot(SCENARIO)
+        api.require_active(slot)
+        _, generator = api.scenario_and_generator(api.file_form(slot),
+                                                  "<active>")
+        return field(generator)
+
+
+def _field():
+    """The anchor field's strength, declination, dip and WMM zones (C13), for
+    a client that shows them without editing the location. Changes nothing."""
+    api.no_query()
+    return jsonify(field = _active_field())
 
 def _dipoles():
     """The world's magnetic disturbances. Like the location, they change only

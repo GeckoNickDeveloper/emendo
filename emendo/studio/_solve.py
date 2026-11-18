@@ -202,6 +202,14 @@ def _empty(generator: Generator, render: str, frequency: float,
                     "rest_stillness": generator.stillness(np.empty(0))})
     return out
 
+def field(generator: Generator) -> dict:
+    """emendo's anchor-field elements (C13), angles in degrees like every
+    angle studio shows."""
+    elements = generator.magnetic_generator.elements()
+    for name in ("declination", "dip"):
+        elements[name] = float(np.degrees(elements[name]))
+    return elements
+
 def _stillness(generator: Generator, t: np.ndarray) -> dict | None:
     """emendo's rest stillness on this render's grid (C13), angular rate in
     deg/s like every rate studio draws; null without a rest."""

@@ -946,3 +946,34 @@ def test_the_exact_checks_see_the_motion_shifted_and_the_rests_still():
         assert a.peaks[name] == pytest.approx(b.peaks[name], rel=1e-12, abs=1e-12)
     for (s0, s1), (p0, p1) in zip(a.spans["accel"], b.spans["accel"]):
         assert (s0, s1) == pytest.approx((p0 + 2.0, p1 + 2.0))
+        
+
+
+# ═══ C13: the anchor field's elements ══════════════════════════════════════════
+
+def test_the_elements_rebuild_the_ambient_field():
+    generator = Generator(config())
+    e = generator.magnetic_generator.elements()
+    rebuilt = e["strength"] * np.array([
+        np.cos(e["dip"]) * np.sin(e["declination"]),
+        np.cos(e["dip"]) * np.cos(e["declination"]),
+        -np.sin(e["dip"])])
+    np.testing.assert_allclose(
+        rebuilt, generator.magnetic_generator.ambient(np.zeros((1, 3)))[0],
+        rtol=1e-12)
+
+
+def test_the_elements_are_plausible_for_central_italy():
+    """ANCHOR is near Rome: WMM puts the dip near 58 deg below the horizon and
+    the declination a few degrees east."""
+    e = Generator(config()).magnetic_generator.elements()
+    assert 40.0 < e["strength"] < 50.0
+    assert 50.0 < np.degrees(e["dip"]) < 65.0
+    assert 0.0 < np.degrees(e["declination"]) < 10.0
+    assert e["blackout"] is False and e["caution"] is False
+
+
+def test_dipoles_never_move_the_elements():
+    plain = generator_with().magnetic_generator.elements()
+    disturbed = generator_with(dipole(north=[0.0, 0.0, 0.0], south=[0.1, 0.0, 0.0]))
+    assert disturbed.magnetic_generator.elements() == plain

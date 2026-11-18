@@ -728,3 +728,54 @@ def test_malformed_drawing_queries_are_400(client, query):
     response = client.get(f"/api/scenario/active/trajectory?{query}")
     assert response.status_code == 400
     assert response.get_json()["error"] == "malformed_request"
+    
+
+
+# ─── C13: the anchor field's elements ─────────────────────────────────────────
+
+FIELD_KEYS = {"strength", "declination", "dip", "blackout", "caution"}
+
+
+def test_a_location_edit_returns_the_field(client):
+    response = client.put("/api/scenario/active/location",
+                          json = {"anchor": [41.9, 12.5, 0.0], "date": 2026.5})
+    assert response.status_code == 200
+    field = response.get_json()["field"]
+    assert set(field) == FIELD_KEYS
+    assert 50.0 < field["dip"] < 65.0                       # degrees
+    assert 0.0 < field["declination"] < 10.0
+    assert field["blackout"] is False
+
+
+def test_the_field_follows_the_location(client):
+    rome = client.put("/api/scenario/active/location",
+                      json = {"anchor": [41.9, 12.5, 0.0], "date": 2026.5})
+    sydney = client.put("/api/scenario/active/location",
+                        json = {"anchor": [-33.9, 151.2, 0.0], "date": 2026.5})
+    assert rome.get_json()["field"]["dip"] > 0.0             # north: field dips down
+    assert sydney.get_json()["field"]["dip"] < 0.0           # south: it points up
+
+
+def test_the_field_can_be_read_without_an_edit(client):
+    edited = client.put("/api/scenario/active/location",
+                        json = {"anchor": [41.9, 12.5, 0.0], "date": 2026.5})
+    response = client.get("/api/scenario/active/field")
+    assert response.status_code == 200
+    assert response.get_json() == {"field": edited.get_json()["field"]}
+
+
+def test_dipoles_never_move_the_field(client):
+    before = client.get("/api/scenario/active/field").get_json()
+    client.put("/api/scenario/active/dipoles", json = {"dipoles": [MAGNET]})
+    assert client.get("/api/scenario/active/field").get_json() == before
+
+
+def test_the_field_needs_an_active_scenario(tmp_path):
+    empty = create_app(workspace = tmp_path / "empty").test_client()
+    response = empty.get("/api/scenario/active/field")
+    assert response.status_code == 409
+    assert response.get_json()["error"] == "no_document"
+
+
+def test_the_field_takes_no_query(client):
+    assert client.get("/api/scenario/active/field?render=fast").status_code == 400
