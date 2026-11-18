@@ -57,8 +57,9 @@ from ..sensors.generators import Generator
 
 # Implementation
 FAST_FREQUENCY = 30.0                      # Hz
-MIN_FREQUENCY = 30.0                       # Hz, custom
-MAX_FREQUENCY = 200.0                      # Hz, custom (and authored's clamp)
+MIN_FREQUENCY = 10.0                       # Hz, custom
+MAX_FREQUENCY = 1000.0                     # Hz, custom (and authored's clamp)
+MAX_SAMPLES = 100_000                      # [UNSOURCED] ceiling of one drawing
 
 # emendo's two report tiers, in emendo's declared order: a coarse interactive
 # check and the check on the output grid (enumerations.Tiers).
@@ -91,6 +92,36 @@ def grid(duration: float, frequency: float) -> np.ndarray:
     count = math.ceil(duration * frequency) + 1
     return np.linspace(0.0, duration, count)
 
+def drawing_grid(duration: float, frequency: float, *, t_from = None,
+                 t_to = None, max_samples = None
+                 ) -> tuple[np.ndarray, float, list[str]]:
+    """
+    (t, rate, warnings): the points a drawing is evaluated at (C13), the rate
+    they are spaced at, and the warnings they earn.
+
+    A WINDOW keeps the render grid's own points inside [t_from, t_to], clipped
+    to the run, so the segments a client fetches line up with each other and
+    with the whole. A CAP replaces more than max_samples points by exactly
+    max_samples, evenly spaced, both ends kept: a coarser picture of the same
+    span, never more points. The report never goes through here: its grid
+    stays whole and its exact figures exact.
+    """
+    count = math.ceil(duration * frequency) + 1
+    step = duration / (count - 1)
+    warnings_ = []
+    low = 0 if t_from is None else max(0, math.ceil(t_from / step - 1e-9))
+    high = count - 1 if t_to is None else min(count - 1,
+                                               math.floor(t_to / step + 1e-9))
+    if high < low:
+        return np.empty(0), frequency, [
+            f"window [{t_from}, {t_to}] s holds no sample of the "
+            f"{duration:g} s run"]
+    t = np.linspace(0.0, duration, count)[low:high + 1]
+    if max_samples is not None and t.size > max_samples:
+        warnings_.append(f"reduced from {t.size} to {max_samples} samples")
+        t = np.linspace(t[0], t[-1], max_samples)
+        frequency = (t.size - 1) / (t[-1] - t[0])
+    return t, frequency, warnings_
 
 def authored_frequency(profile_rate: float) -> tuple[float, list[str]]:
     """The profile's output rate, clipped into [MIN, MAX] with a warning."""
@@ -107,12 +138,20 @@ def tier(render: str) -> str:
 
 
 def solve(generator: Generator, render: str, frequency: float,
-          warnings_: list[str] | None = None, limits = None) -> dict:
+          warnings_: list[str] | None = None, limits = None, *,
+          t_from = None, t_to = None, max_samples = None) -> dict:
     """
     `limits` is the scenario's Limits; it is needed only for render=authored,
-    whose response carries the per-sample flags.
+    whose response carries the per-sample flags. `t_from`, `t_to` and
+    `max_samples` window and cap the drawing (drawing_grid); `frequency` in
+    the response is then the rate actually drawn.
     """
-    t = grid(generator.duration, frequency)
+    t, frequency, drawn = drawing_grid(generator.duration, frequency,
+                                       t_from = t_from, t_to = t_to,
+                                       max_samples = max_samples)
+    warnings_ = list(warnings_ or []) + drawn
+    if t.size == 0:
+        return _empty(generator, render, frequency, warnings_)
     rotation = generator.rotation(t)
 
     with warnings.catch_warnings():
@@ -126,7 +165,7 @@ def solve(generator: Generator, render: str, frequency: float,
     out = {
         "render": render,
         "frequency": frequency,
-        "warnings": list(warnings_ or []),
+        "warnings": warnings_,
         "t": t.tolist(),
         "position": position.tolist(),
         "quaternion_body_to_world":
@@ -149,6 +188,19 @@ def solve(generator: Generator, render: str, frequency: float,
     })
     return out
 
+def _empty(generator: Generator, render: str, frequency: float,
+           warnings_: list[str]) -> dict:
+    """A window with no sample in it: every series present, every one empty."""
+    out = {"render": render, "frequency": frequency, "warnings": warnings_,
+           "t": [], "position": [], "quaternion_body_to_world": [],
+           "attitude": []}
+    if render == "authored":
+        out.update({name: [] for name in ("velocity", "acceleration", "jerk",
+                                          "angular_rate", "magnetic_field",
+                                          "flags")})
+        out.update({"flag_bits": FLAG_BITS, "units": UNITS,
+                    "rest_stillness": generator.stillness(np.empty(0))})
+    return out
 
 def _stillness(generator: Generator, t: np.ndarray) -> dict | None:
     """emendo's rest stillness on this render's grid (C13), angular rate in

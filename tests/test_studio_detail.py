@@ -18,6 +18,8 @@ from emendo.sensors.generators import Generator
 from emendo.studio import create_app
 from emendo.studio import _templates
 
+from emendo.studio._solve import MAX_FREQUENCY, MIN_FREQUENCY
+
 pytestmark = pytest.mark.integration
 
 DURATION = _templates.SCENARIO_DURATION
@@ -100,8 +102,10 @@ def test_authored_reads_the_profiles_unsaved_edits(both):
     assert _trajectory(both, "?render=authored")["frequency"] == 150.0
 
 
-@pytest.mark.parametrize("profile_rate,used", [(400.0, 200.0), (10.0, 30.0)])
-def test_authored_clips_into_30_200_with_a_warning(both, profile_rate, used):
+@pytest.mark.parametrize("profile_rate,used", [
+    (2.0 * MAX_FREQUENCY, MAX_FREQUENCY), (MIN_FREQUENCY / 2.0, MIN_FREQUENCY)])
+def test_authored_clips_into_the_render_range_with_a_warning(both, profile_rate,
+                                                             used):
     _set_profile_rate(both, profile_rate)
     trajectory = _trajectory(both, "?render=authored")
     assert trajectory["frequency"] == used

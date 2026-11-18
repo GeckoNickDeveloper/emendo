@@ -21,7 +21,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ._files import NAME_PATTERN
-from ._solve import MAX_FREQUENCY, MIN_FREQUENCY
+from ._solve import MAX_FREQUENCY, MAX_SAMPLES, MIN_FREQUENCY
 
 # Implementation
 Triple = tuple[float, float, float]
@@ -170,6 +170,25 @@ class Render(_Body):
         if self.render != "custom" and self.freq is not None:
             raise ValueError("freq is only accepted with render=custom")
         return self
+
+class Drawing(Render):
+    """
+    A render that is drawn (C13): any mode, optionally windowed to
+    [t_from, t_to] seconds of the run and capped at max_samples points. Only
+    requests that return a trajectory take these; the report refuses them, so
+    its exact figures are never computed on a window or a cap.
+    """
+    t_from: float | None = Field(default = None, ge = 0.0)
+    t_to: float | None = Field(default = None, gt = 0.0)
+    max_samples: int | None = Field(default = None, ge = 2, le = MAX_SAMPLES)
+
+    @model_validator(mode = "after")
+    def _ordered(self):
+        if self.t_from is not None and self.t_to is not None \
+                and not self.t_from < self.t_to:
+            raise ValueError("t_from must be before t_to")
+        return self
+
 
 
 # ── Profiles (api v2 §7.2) ────────────────────────────────────────────────────

@@ -64,11 +64,12 @@ def register(app: Flask) -> None:
 
 # ── The render query ──────────────────────────────────────────────────────────
 
-def render_query() -> dto.Render:
-    """The ?render= query, checked for structure. Parsed before the lock;
+def render_query(model = dto.Render) -> dto.Render:
+    """The ?render= query (dto.Drawing where a trajectory comes back),
+    checked for structure. Parsed before the lock;
     resolved to a frequency under it, since authored reads the active
     profile."""
-    return dto.Render.model_validate(request.args.to_dict())
+    return model.model_validate(request.args.to_dict())
 
 
 def resolve(store, query: dto.Render) -> tuple[str, float, list[str]]:
@@ -85,9 +86,11 @@ def resolve(store, query: dto.Render) -> tuple[str, float, list[str]]:
     return query.render, frequency, warnings
 
 
-def _solved(store, query: dto.Render, scenario, generator) -> dict:
+def _solved(store, query: dto.Drawing, scenario, generator) -> dict:
     render, frequency, warnings = resolve(store, query)
-    return solve(generator, render, frequency, warnings, scenario.limits)
+    return solve(generator, render, frequency, warnings, scenario.limits,
+                 t_from = query.t_from, t_to = query.t_to,
+                 max_samples = query.max_samples)
 
 
 # ── Editing ───────────────────────────────────────────────────────────────────
@@ -100,7 +103,7 @@ def _commit(change, *, solves: bool):
     Commits only if emendo accepts the result — and, when a trajectory is asked
     for, only if it solves.
     """
-    query = render_query() if solves else None
+    query = render_query(dto.Drawing) if solves else None
     if not solves:
         api.no_query()
     store = api.store()
@@ -228,7 +231,7 @@ def _metadata():
 
 def _trajectory():
     """The active scenario at a given resolution. Changes nothing."""
-    query = render_query()
+    query = render_query(dto.Drawing)
     store = api.store()
     with store.lock:
         slot = store.slot(SCENARIO)

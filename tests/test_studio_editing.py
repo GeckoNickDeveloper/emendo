@@ -18,6 +18,7 @@ import pytest
 from emendo.sensors.generators import GeneratorRegistry
 from emendo.studio import create_app
 from emendo.studio import _templates
+from emendo.studio._solve import MAX_FREQUENCY, MIN_FREQUENCY
 
 pytestmark = pytest.mark.integration
 
@@ -412,8 +413,8 @@ def test_render_applies_to_the_edits_that_draw(client, section):
 
 @pytest.mark.parametrize("query", [
     "render=custom",                    # custom needs freq
-    "render=custom&freq=29",            # below 30 Hz
-    "render=custom&freq=201",           # above the 200 Hz cap
+    f"render=custom&freq={MIN_FREQUENCY - 1:g}",    # below the range
+    f"render=custom&freq={MAX_FREQUENCY + 1:g}",    # above the range
     "freq=60",                          # freq without custom
     "render=fast&freq=60",
     "render=slow",                      # unknown mode
@@ -638,3 +639,92 @@ def test_without_a_rest_the_stillness_is_null(client):
                                                     "during": 1.0}, {}])
 def test_malformed_rests_are_400(client, body):
     assert client.put("/api/scenario/active/rest", json = body).status_code == 400
+    
+
+
+# ─── C13: reduced and windowed drawings ───────────────────────────────────────
+
+def _draw(client, query = ""):
+    response = client.get(f"/api/scenario/active/trajectory?{query}")
+    assert response.status_code == 200, response.get_json()
+    return response.get_json()["trajectory"]
+
+
+def test_a_cap_reduces_the_whole_run_to_that_many_points(client):
+    full = _draw(client)
+    capped = _draw(client, "max_samples=50")
+    assert len(capped["t"]) == 50
+    assert capped["t"][0] == full["t"][0] and capped["t"][-1] == full["t"][-1]
+    assert capped["frequency"] == pytest.approx(49 / full["t"][-1])
+    assert any("reduced" in warning for warning in capped["warnings"])
+
+
+def test_a_cap_never_adds_points(client):
+    full = _draw(client)
+    assert _draw(client, "max_samples=100000") == full
+
+
+def test_a_window_keeps_the_render_grids_own_points(client):
+    full = _draw(client)
+    window = _draw(client, "t_from=2&t_to=4")
+    inside = [i for i, t in enumerate(full["t"]) if 2 - 1e-9 <= t <= 4 + 1e-9]
+    assert window["t"] == [full["t"][i] for i in inside]
+    assert window["position"] == [full["position"][i] for i in inside]
+    assert window["frequency"] == full["frequency"]
+
+
+def test_windows_stitch_into_the_whole(client):
+    full = _draw(client)
+    end = full["t"][-1]
+    first = _draw(client, f"t_to={end / 2}")
+    second = _draw(client, f"t_from={end / 2}")
+    assert first["t"][-1] == second["t"][0]
+    assert first["t"] + second["t"][1:] == full["t"]
+
+
+def test_a_window_is_clipped_to_the_run(client):
+    full = _draw(client)
+    assert _draw(client, "t_from=0&t_to=1000")["t"] == full["t"]
+
+
+def test_a_window_and_a_cap_combine(client):
+    window = _draw(client, "t_from=1&t_to=9&max_samples=10")
+    assert len(window["t"]) == 10
+    assert window["t"][0] == pytest.approx(1.0) and window["t"][-1] == pytest.approx(9.0)
+
+
+def test_a_window_between_two_samples_is_empty(client):
+    full = _draw(client)
+    between = (full["t"][-2] + full["t"][-1]) / 2
+    empty = _draw(client, f"t_from={between}&t_to={between + 1e-4}")
+    assert empty["t"] == [] and empty["position"] == []
+    assert any("holds no sample" in warning for warning in empty["warnings"])
+
+
+def test_an_authored_window_carries_matching_flags(client):
+    client.post("/api/profile/active/new")
+    window = _draw(client, "render=authored&t_from=1&t_to=3&max_samples=20")
+    assert len(window["flags"]) == len(window["t"]) == 20
+    assert len(window["magnetic_field"]) == 20
+
+
+def test_edits_take_the_same_query(client):
+    response = client.put("/api/scenario/active/timelines?max_samples=12",
+                          json = _timelines(client))
+    assert response.status_code == 200
+    assert len(response.get_json()["trajectory"]["t"]) == 12
+
+
+@pytest.mark.parametrize("query", ["max_samples=10", "t_from=1", "t_to=2"])
+def test_the_report_refuses_a_window_or_a_cap(client, query):
+    response = client.get(f"/api/scenario/active/report?{query}")
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize("query", ["max_samples=1", "max_samples=100001",
+                                   "t_from=-1", "t_to=0", "t_from=3&t_to=2",
+                                   "max_samples=ten"])
+def test_malformed_drawing_queries_are_400(client, query):
+    response = client.get(f"/api/scenario/active/trajectory?{query}")
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "malformed_request"
