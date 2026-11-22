@@ -775,6 +775,28 @@ class Capabilities:
             schema.SchemaKeys.PROFILE: schema.Schema.PROFILE_CURRENT,
             schema.SchemaKeys.OUTPUT: schema.Schema.OUTPUT_CURRENT,
         }
+
+    @staticmethod
+    def bounds() -> dict:
+        """
+        The bounds no field descriptor carries, flat (ruling, v1.2.0): how
+        many items a list may hold, and the hard-iron timeline's values.
+        studio held them as literals; it reads them here instead.
+
+        READ, NEVER COPIED, from the constants that enforce them. A bound that
+        does not exist is None, so every list reports both ends.
+        """
+        from .constants import ranges
+
+        low, high = ranges.TimelineRanges.HARD_IRON
+        return {
+            "count_min_noises": ranges.NoiseRanges.MIN_COMPONENTS,
+            "count_max_noises": None,
+            "count_min_dipoles": 0,
+            "count_max_dipoles": ranges.DipoleRanges.MAX_COUNT,
+            "range_min_hard_iron": float(low),
+            "range_max_hard_iron": float(high),
+        }
         
     
     @staticmethod
@@ -792,8 +814,8 @@ class Capabilities:
         none of them can change a run's numbers. A core requirement with some
         other marker (a Python version) stays in.
 
-        NOT in describe_all(). /api/capabilities is frozen (ruling), and adding a
-        key there would change its shape; studio has no use for it yet.
+        NOT in describe_all(). /api/capabilities changes shape only by ruling
+        (v1.2.0 added `bounds`), and studio has no use for this yet.
         """
         requirements = metadata.requires("emendo") or ()
         names = [_requirement_name(requirement) for requirement in requirements
@@ -817,5 +839,6 @@ class Capabilities:
             "types": {name: Capabilities.describe(name)
                       for name in Capabilities.described()},
             "conventions": Capabilities.conventions(),
+            "bounds": Capabilities.bounds(),
             "schema_versions": Capabilities.schema_versions(),
         }

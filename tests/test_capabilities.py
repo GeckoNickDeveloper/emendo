@@ -689,8 +689,29 @@ def test_describe_all_covers_the_public_surface():
     reported = Capabilities.describe_all()
     assert set(reported) == {
         "noises", "generators", "types", "conventions", "schema_versions",
+        "bounds",
     }
     assert set(reported["types"]) == set(DESCRIBED)
+
+
+def test_bounds_are_read_from_the_constants():
+    """The values studio used to hold as literals, now published flat."""
+    assert Capabilities.bounds() == {
+        "count_min_noises": ranges.NoiseRanges.MIN_COMPONENTS,
+        "count_max_noises": None,
+        "count_min_dipoles": 0,
+        "count_max_dipoles": ranges.DipoleRanges.MAX_COUNT,
+        "range_min_hard_iron": ranges.TimelineRanges.HARD_IRON[0],
+        "range_max_hard_iron": ranges.TimelineRanges.HARD_IRON[1],
+    }
+
+
+def test_bounds_follow_a_changed_constant(monkeypatch):
+    monkeypatch.setattr(ranges.DipoleRanges, "MAX_COUNT", 7)
+    monkeypatch.setattr(ranges.TimelineRanges, "HARD_IRON", (-1.0, 2.0))
+    bounds = Capabilities.bounds()
+    assert bounds["count_max_dipoles"] == 7
+    assert (bounds["range_min_hard_iron"], bounds["range_max_hard_iron"]) == (-1.0, 2.0)
 
 
 def test_the_whole_surface_is_json_safe():
