@@ -113,7 +113,7 @@ def _load(kind: Kind, name: str):
         document = api.read_file(kind, path)
         api.refuse_unsaved(slot, discard)
         slot.activate(document, path, False)
-        return jsonify(document = api.view(slot))
+        return jsonify(document = api.view(slot), file = slot.file)
 
 
 def _new(kind: Kind):
@@ -126,7 +126,7 @@ def _new(kind: Kind):
         api.refuse_unsaved(slot, discard)
         document = api.build(kind, api.handling(kind).template(), "<new>")
         slot.activate(document, None, True)
-        return jsonify(document = api.view(slot))
+        return jsonify(document = api.view(slot), file = slot.file)
 
 
 def _active(kind: Kind):
@@ -135,7 +135,8 @@ def _active(kind: Kind):
     store = api.store()
     with store.lock:
         slot = store.slot(kind)
-        return jsonify(document = api.view(slot), unsaved = slot.unsaved)
+        return jsonify(document = api.view(slot), unsaved = slot.unsaved,
+                       file = slot.file)
 
 
 def _save(kind: Kind):
@@ -163,7 +164,7 @@ def _save(kind: Kind):
                                   detail = f"{kind.folder}/{target.name}")
         store.workspace.write(target, api.file_form(slot))
         slot.path, slot.unsaved = target, False
-        return jsonify(name = name)
+        return jsonify(name = name, file = slot.file)
 
 
 # ── Registration ──────────────────────────────────────────────────────────────

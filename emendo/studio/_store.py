@@ -60,6 +60,13 @@ class Slot:
     def is_active(self) -> bool:
         return self.document is not None
 
+    @property
+    def file(self) -> str | None:
+        """The name of the file the document was loaded from or last saved to,
+        as `files/<name>` takes it; None after `new` until the first save.
+        Not `document.name`: that follows a rename, the file does not."""
+        return None if self.path is None else self.path.stem
+
     def activate(self, document, path: Path | None, unsaved: bool) -> None:
         """Make `document` the active working copy. The one place the three
         fields move together, so they can never disagree."""

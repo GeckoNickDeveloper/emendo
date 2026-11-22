@@ -127,7 +127,8 @@ def test_the_template_is_a_document_emendo_accepts(client, kind):
 
 def test_the_template_activates_nothing(client, kind):
     client.get(f"/api/{kind.name}/template")
-    assert _active(client, kind) == {"document": None, "unsaved": False}
+    assert _active(client, kind) == {"document": None, "unsaved": False,
+                                     "file": None}
 
 
 def test_the_template_is_what_new_activates(client, kind):
@@ -232,7 +233,8 @@ def test_a_never_saved_document_protects_no_file(client, workspace, kind):
 # ─── new ───────────────────────────────────────────────────────────────────────
 
 def test_nothing_is_active_at_start(client, kind):
-    assert _active(client, kind) == {"document": None, "unsaved": False}
+    assert _active(client, kind) == {"document": None, "unsaved": False,
+                                     "file": None}
 
 
 def test_new_activates_the_template_as_unsaved(client, kind):
@@ -244,7 +246,8 @@ def test_new_activates_the_template_as_unsaved(client, kind):
 
 def test_new_returns_no_trajectory(client, kind):
     """v2: the client asks for the render separately (ruling)."""
-    assert set(client.post(f"/api/{kind.name}/active/new").get_json()) == {"document"}
+    assert set(client.post(f"/api/{kind.name}/active/new").get_json()) == \
+        {"document", "file"}
 
 
 def test_new_refuses_to_drop_unsaved_work(client, kind):
@@ -273,7 +276,7 @@ def test_load_activates_a_saved_document_as_clean(client, workspace, kind):
 def test_load_returns_no_trajectory(client, workspace, kind):
     _write(workspace, kind, "walk", _named(kind, "walk"))
     assert set(client.post(f"/api/{kind.name}/files/walk/load").get_json()) == \
-        {"document"}
+        {"document", "file"}
 
 
 def test_load_shows_every_optional_key(client, workspace, kind):
@@ -336,7 +339,7 @@ def test_save_writes_name_dot_json_and_round_trips(client, workspace, kind):
     client.post(f"/api/{kind.name}/active/new")
     response = client.post(f"/api/{kind.name}/active/save")
     assert response.status_code == 200
-    assert response.get_json() == {"name": "untitled"}
+    assert response.get_json() == {"name": "untitled", "file": "untitled"}
 
     on_disk = json.loads((workspace / kind.folder / "untitled.json")
                          .read_text(encoding = "utf-8"))
@@ -344,6 +347,33 @@ def test_save_writes_name_dot_json_and_round_trips(client, workspace, kind):
     kind.serializer.from_dict(on_disk)                  # emendo reads it back
     assert _active(client, kind)["unsaved"] is False
 
+# ─── The file the active document owns ─────────────────────────────────────────
+
+def test_new_owns_no_file_until_saved(client, kind):
+    assert client.post(f"/api/{kind.name}/active/new").get_json()["file"] is None
+    assert _active(client, kind)["file"] is None
+    client.post(f"/api/{kind.name}/active/save")
+    assert _active(client, kind)["file"] == "untitled"
+
+
+def test_load_owns_the_file_it_read(client, workspace, kind):
+    _write(workspace, kind, "walk", _named(kind, "walk"))
+    assert client.post(f"/api/{kind.name}/files/walk/load").get_json()["file"] \
+        == "walk"
+    assert _active(client, kind)["file"] == "walk"
+
+def test_a_rename_keeps_the_file_until_saved(client, workspace):
+    """`file` is what Revert reloads: a rename changes the document's name,
+    not the file it came from, until the save writes the new one."""
+    _write(workspace, SCENARIO, "walk", _named(SCENARIO, "walk"))
+    client.post("/api/scenario/files/walk/load")
+    client.put("/api/scenario/active/metadata",
+               json = {"name": "run", "description": "", "version": "",
+                       "derived_from": ""})
+    assert _active(client, SCENARIO)["file"] == "walk"
+    assert client.post("/api/scenario/active/save").get_json() == \
+        {"name": "run", "file": "run"}
+    assert _active(client, SCENARIO)["file"] == "run"
 
 def test_saving_back_to_its_own_file_needs_no_overwrite(client, workspace, kind):
     _write(workspace, kind, "walk", _named(kind, "walk"))
