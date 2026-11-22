@@ -60,15 +60,18 @@ class Dipole:
         if not isinstance(centre, np.ndarray) or centre.shape != (3,):
             raise ConfigurationError(
                 f"dipole centre must be (3,) ENU; got "
-                f"{getattr(centre, 'shape', type(centre).__name__)}"
+                f"{getattr(centre, 'shape', type(centre).__name__)}",
+                loc = ("centre",)
             )
         if not np.all(np.isfinite(centre)):
-            raise ConfigurationError("dipole centre contains NaN or inf")
+            raise ConfigurationError("dipole centre contains NaN or inf",
+                                     loc = ("centre",))
 
         low, high = ranges.DipoleRanges.HEADING
         if not (low <= self.heading < high):
             raise ConfigurationError(
-                f"dipole heading {self.heading} outside [{low}, {high}) deg"
+                f"dipole heading {self.heading} outside [{low}, {high}) deg",
+                loc = ("heading",)
             )
         for value, bounds, name, unit in (
             (self.dip,      ranges.DipoleRanges.DIP,      "dip",      "deg"),
@@ -78,25 +81,29 @@ class Dipole:
             low, high = bounds
             if not (low <= value <= high):
                 raise ConfigurationError(
-                    f"dipole {name} {value} outside [{low}, {high}] {unit}"
+                    f"dipole {name} {value} outside [{low}, {high}] {unit}",
+                    loc = (name,)
                 )
 
         low, high = ranges.DipoleRanges.INTENSITY
         if not (low < self.intensity <= high):
             raise ConfigurationError(
-                f"dipole intensity {self.intensity} outside ({low}, {high}] uT"
+                f"dipole intensity {self.intensity} outside ({low}, {high}] uT",
+                loc = ("intensity",)
             )
 
         if not isinstance(self.enabled, (bool, np.bool_)):
             raise ConfigurationError(
-                f"dipole enabled must be a bool; got {self.enabled!r}"
+                f"dipole enabled must be a bool; got {self.enabled!r}",
+                loc = ("enabled",)
             )
 
-        # Both faces' centres inside the world, as the poles were.
+        # Both faces' centres inside the world, as the poles were. Centre,
+        # length and direction share the blame, so it is the dipole's.
         low, high = ranges.ZoneRanges.COORDINATE
         if not np.all((low <= self.faces) & (self.faces <= high)):
             raise ConfigurationError(
-                f"dipole faces outside [{low}, {high}] m"
+                f"dipole faces outside [{low}, {high}] m", loc = ()
             )
 
     @property

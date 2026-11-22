@@ -50,6 +50,19 @@ class Refused(Exception):
 def refuse(code: str, detail = None) -> Refused:
     return Refused(error_response(code, detail = detail))
 
+def finding(message: str, path: str | None = None) -> list:
+    """A 422's detail: the {path, message} findings list a 400 carries
+    (v1.2.0), so one parser serves both. `path` is dotted, as a 400's is,
+    or None where nothing locates the refusal."""
+    return [{"path": path, "message": message}]
+
+
+def findings(error: Exception) -> list:
+    """An emendo refusal as a 422's detail. Its `loc` becomes the path;
+    an error emendo does not locate (yet) gives None, never a guess."""
+    loc = getattr(error, "loc", None)
+    path = None if loc is None else ".".join(str(part) for part in loc)
+    return finding(str(error), path)
 
 def route(app: Flask, rule: str, view, method: str = "GET",
           endpoint: str | None = None) -> None:
@@ -84,7 +97,7 @@ def scenario_and_generator(data: dict, source: str):
         scenario = SCENARIO.serializer.from_dict(data, source = source)
         return scenario, Generator(scenario.config)
     except EmendoError as error:
-        raise refuse(ErrorCode.INVALID_DOCUMENT, str(error)) from error
+        raise refuse(ErrorCode.INVALID_DOCUMENT, findings(error)) from error
 
 
 def scenario_document(data: dict, source: str):
@@ -99,7 +112,7 @@ def scenario_document(data: dict, source: str):
     try:
         return SCENARIO.serializer.from_dict(data, source = source)
     except EmendoError as error:
-        raise refuse(ErrorCode.INVALID_DOCUMENT, str(error)) from error
+        raise refuse(ErrorCode.INVALID_DOCUMENT, findings(error)) from error
 
 
 def _scenario(data: dict, source: str):
@@ -110,7 +123,7 @@ def _profile(data: dict, source: str):
     try:
         return PROFILE.serializer.from_dict(data, source = source)
     except EmendoError as error:
-        raise refuse(ErrorCode.INVALID_DOCUMENT, str(error)) from error
+        raise refuse(ErrorCode.INVALID_DOCUMENT, findings(error)) from error
 
 
 @dataclass(frozen = True)
@@ -225,5 +238,5 @@ def read_file(kind: Kind, path: Path):
         data = store().workspace.read(path)
     except ValueError as error:                       # JSONDecodeError and kin
         raise refuse(ErrorCode.INVALID_DOCUMENT,
-                     f"{source}: not JSON — {error}") from error
+                     finding(f"{source}: not JSON — {error}")) from error
     return build(kind, data, source)

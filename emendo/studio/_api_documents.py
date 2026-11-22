@@ -156,8 +156,8 @@ def _save(kind: Kind):
         if not is_file_name_safe(name):
             return error_response(
                 ErrorCode.INVALID_DOCUMENT,
-                detail = f"name {name!r} cannot be a file name: use letters, "
-                         f"digits, '_' and '-' only")
+                detail = api.finding(f"name {name!r} cannot be a file name: use "
+                                     f"letters, digits, '_' and '-' only", "name"))
         target = store.workspace.path(kind.folder, name)
         if target.exists() and target != slot.path and not overwrite:
             return error_response(ErrorCode.FILE_EXISTS,

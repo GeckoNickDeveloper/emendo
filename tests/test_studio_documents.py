@@ -162,14 +162,16 @@ def test_a_preview_emendo_rejects_is_422(client, workspace, kind):
     _write(workspace, kind, "broken", _broken(kind))
     response = client.get(f"/api/{kind.name}/files/broken")
     assert response.status_code == 422
-    assert f"{kind.folder}/broken.json" in response.get_json()["detail"]
+    assert f"{kind.folder}/broken.json" in response.get_json()["detail"][0]["message"]
 
 
 def test_a_preview_that_is_not_json_is_422(client, workspace, kind):
     _write(workspace, kind, "garbage", None, raw = "{not json")
     response = client.get(f"/api/{kind.name}/files/garbage")
     assert response.status_code == 422
-    assert "not JSON" in response.get_json()["detail"]
+    assert response.get_json()["detail"] == [
+        {"path": None, "message": response.get_json()["detail"][0]["message"]}]
+    assert "not JSON" in response.get_json()["detail"][0]["message"]
 
 
 # ─── Names in the URL ──────────────────────────────────────────────────────────
@@ -318,7 +320,7 @@ def test_a_file_emendo_rejects_is_422_and_changes_nothing(client, workspace, kin
                            json = {"discard": True})
     assert response.status_code == 422
     assert response.get_json()["error"] == "invalid_document"
-    assert f"{kind.folder}/broken.json" in response.get_json()["detail"]
+    assert f"{kind.folder}/broken.json" in response.get_json()["detail"][0]["message"]
     assert _active(client, kind) == before
 
 
@@ -355,7 +357,6 @@ def test_new_owns_no_file_until_saved(client, kind):
     client.post(f"/api/{kind.name}/active/save")
     assert _active(client, kind)["file"] == "untitled"
 
-
 def test_load_owns_the_file_it_read(client, workspace, kind):
     _write(workspace, kind, "walk", _named(kind, "walk"))
     assert client.post(f"/api/{kind.name}/files/walk/load").get_json()["file"] \
@@ -380,7 +381,6 @@ def test_saving_back_to_its_own_file_needs_no_overwrite(client, workspace, kind)
     client.post(f"/api/{kind.name}/files/walk/load")
     assert client.post(f"/api/{kind.name}/active/save").status_code == 200
 
-
 def test_saving_over_another_file_needs_overwrite(client, workspace, kind):
     _write(workspace, kind, "untitled", _named(kind, "untitled"))
     client.post(f"/api/{kind.name}/active/new")
@@ -392,22 +392,21 @@ def test_saving_over_another_file_needs_overwrite(client, workspace, kind):
     assert client.post(f"/api/{kind.name}/active/save",
                        json = {"overwrite": True}).status_code == 200
 
-
 def test_a_name_that_cannot_be_a_file_name_is_refused_on_save(client, workspace,
                                                               kind):
     _write(workspace, kind, "odd", _named(kind, "has space"))  # emendo allows it
     client.post(f"/api/{kind.name}/files/odd/load")
     response = client.post(f"/api/{kind.name}/active/save")
     assert response.status_code == 422
-    assert "cannot be a file name" in response.get_json()["detail"]
-
+    [finding] = response.get_json()["detail"]
+    assert finding["path"] == "name"
+    assert "cannot be a file name" in finding["message"]
 
 def test_save_leaves_no_temporary_files(client, workspace, kind):
     client.post(f"/api/{kind.name}/active/new")
     client.post(f"/api/{kind.name}/active/save")
     assert [p.name for p in (workspace / kind.folder).iterdir()] == \
         ["untitled.json"]
-
 
 def test_saving_then_deleting_frees_the_name_only_after_a_new_document(client,
                                                                        kind):
@@ -418,14 +417,12 @@ def test_saving_then_deleting_frees_the_name_only_after_a_new_document(client,
     client.post(f"/api/{kind.name}/active/new", json = {"discard": True})
     assert client.delete(f"/api/{kind.name}/files/untitled").status_code == 200
 
-
 # ─── The two kinds are independent ─────────────────────────────────────────────
 
 def test_an_unsaved_scenario_does_not_block_a_profile(client):
     client.post("/api/scenario/active/new")
     assert client.post("/api/profile/active/new").status_code == 200
     assert client.get("/api/scenario/active").get_json()["unsaved"] is True
-
 
 # ─── Request structure ─────────────────────────────────────────────────────────
 
@@ -443,7 +440,6 @@ def test_malformed_bodies_are_400_naming_the_field(client, kind, suffix, body):
     assert payload["detail"] and all({"path", "message"} <= set(item)
                                      for item in payload["detail"])
 
-
 @pytest.mark.parametrize("method,suffix", [
     ("GET", "/active/new"), ("PUT", "/active/save"), ("POST", "/active"),
     ("POST", ""), ("PUT", "/files/walk"), ("GET", "/files/walk/load"),
@@ -452,7 +448,6 @@ def test_malformed_bodies_are_400_naming_the_field(client, kind, suffix, body):
 def test_wrong_methods_are_418(client, kind, method, suffix):
     assert client.open(f"/api/{kind.name}{suffix}",
                        method = method).status_code == 418
-
 
 @pytest.mark.parametrize("suffix", ["", "/template", "/files/walk",
                                     "/active", "/active/new", "/active/save"])
@@ -463,7 +458,6 @@ def test_a_query_on_an_endpoint_that_takes_none_is_400(client, kind, suffix):
     assert response.status_code == 400
     assert response.get_json()["error"] == "malformed_request"
 
-
 @pytest.mark.parametrize("path", [
     "/api/files", "/api/scenario/new", "/api/scenario/load",
     "/api/scenario/save", "/api/scenario/keyframes", "/api/scenario/settings",
@@ -472,7 +466,6 @@ def test_a_query_on_an_endpoint_that_takes_none_is_400(client, kind, suffix):
 ])
 def test_the_v1_paths_are_gone(client, path):
     assert client.post(path).status_code == 418
-
 
 def test_the_v1_profile_put_is_gone(client):
     assert client.put("/api/profile", json = {}).status_code == 418

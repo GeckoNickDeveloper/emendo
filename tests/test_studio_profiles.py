@@ -186,18 +186,26 @@ def test_null_and_absent_both_mean_unset(active):
     assert _document(active)["config"]["accelerometer"]["saturation"] is None
 
 
-@pytest.mark.parametrize("break_it", [
-    lambda d: d["config"]["gyroscope"]["noise"].update(kind = "pink"),   # f_ref, f_low missing
-    lambda d: d["config"]["gyroscope"]["noise"].update(kind = "plaid"),  # unknown kind
-    lambda d: d["config"]["sampling"].update(frequency = -5.0),          # out of range
+@pytest.mark.parametrize("break_it, path", [
+    (lambda d: d["config"]["gyroscope"]["noise"].update(kind = "pink"),   # f_ref, f_low missing
+     "config.gyroscope.noise"),
+    (lambda d: d["config"]["gyroscope"]["noise"].update(kind = "plaid"),  # unknown kind
+     "config.gyroscope.noise.kind"),
+    (lambda d: d["config"]["gyroscope"]["noise"].update(density = 1e9),
+     "config.gyroscope.noise.density"),
+    (lambda d: d["config"]["gyroscope"].update(bias_limit = 0.1),        # no drift
+     "config.gyroscope.bias_limit"),
+    (lambda d: d["config"]["sampling"].update(frequency = -5.0),          # out of range
+     None),                                                               # not located yet
 ])
-def test_documents_emendo_rejects_are_422_and_change_nothing(active, break_it):
+def test_documents_emendo_rejects_are_422_and_change_nothing(active, break_it, path):
     before = active.get("/api/profile/active").get_json()
     document = copy.deepcopy(before["document"])
     break_it(document)
     response = active.put("/api/profile/active", json = document)
     assert response.status_code == 422
     assert response.get_json()["error"] == "invalid_document"
+    assert [finding["path"] for finding in response.get_json()["detail"]] == [path]
     assert active.get("/api/profile/active").get_json() == before
 
 

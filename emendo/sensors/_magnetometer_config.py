@@ -35,12 +35,14 @@ class MagnetometerConfig(SensorConfig):
         if self.soft_iron is not None:
             if self.soft_iron.shape != (3, 3):
                 raise ConfigurationError(
-                    f"soft_iron must be (3,3); got {self.soft_iron.shape}"
+                    f"soft_iron must be (3,3); got {self.soft_iron.shape}",
+                    loc = ("soft_iron",)
                 )
             low, high = ranges.SensorRanges.SOFT_IRON_ELEMENT
             if not np.all((low <= self.soft_iron) & (self.soft_iron <= high)):
                 raise ConfigurationError(
-                    f"soft_iron entries outside [{low}, {high}]"
+                    f"soft_iron entries outside [{low}, {high}]",
+                    loc = ("soft_iron",)
                 )
             # A singular soft-iron matrix collapses the field onto a plane or a
             # line, which is not a distortion any physical arrangement produces
@@ -48,5 +50,5 @@ class MagnetometerConfig(SensorConfig):
             if abs(float(np.linalg.det(self.soft_iron))) < 1e-9:
                 raise ConfigurationError(
                     "soft_iron is singular; a physical soft-iron distortion is "
-                    "always invertible"
+                    "always invertible", loc = ("soft_iron",)
                 )

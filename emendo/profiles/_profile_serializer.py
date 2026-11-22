@@ -22,7 +22,7 @@ there.
 import numpy as np
 
 from ..constants import conventions
-from ..errors import ConfigurationError, EmendoError
+from ..errors import ConfigurationError, EmendoError, located
 from ..sensors import (
     AccelerometerConfig, GyroscopeConfig, IMUConfig, MagnetometerConfig,
     SamplingConfig,
@@ -43,12 +43,13 @@ class ProfileSerializer:
 
         `source` is carried only for error messages. A malformed file otherwise
         surfaces as a ConfigurationError from deep inside a dataclass, naming a
-        field but not a file.
+        field but not a file. The error's `loc` crosses over unchanged.
         """
         try:
             return ProfileSerializer._build(data)
         except EmendoError as error:
-            raise ConfigurationError(f"{source}: {error}") from error
+            raise ConfigurationError(f"{source}: {error}",
+                                     loc = getattr(error, "loc", None)) from error
         except (KeyError, TypeError, ValueError) as error:
             raise ConfigurationError(
                 f"{source}: malformed profile — {error}"
@@ -108,10 +109,15 @@ class ProfileSerializer:
         except KeyError:
             raise ConfigurationError(
                 f"{channel} noise block has no 'kind'; registered kinds are "
-                f"{NoiseRegistry.kinds()}"
+                f"{NoiseRegistry.kinds()}", loc = ("kind",)
             ) from None
+        if kind not in NoiseRegistry.kinds():
+            raise ConfigurationError(
+                f"{channel} noise kind {kind!r} is not registered; registered "
+                f"kinds are {NoiseRegistry.kinds()}", loc = ("kind",)
+            )
 
-        config_class = NoiseRegistry.config_class(kind)     # raises, naming the set
+        config_class = NoiseRegistry.config_class(kind)
         required = set(NoiseRegistry.required_fields(kind))
         supplied = set(block) - {"kind"}
 
@@ -131,7 +137,7 @@ class ProfileSerializer:
                 parts.append(f"unknown {sorted(unknown)}")
             raise ConfigurationError(
                 f"{channel} noise kind {kind!r} takes {sorted(required)}; "
-                + ", ".join(parts)
+                + ", ".join(parts), loc = ()
             )
 
         return config_class(**{name: float(block[name]) for name in required})
@@ -146,18 +152,28 @@ class ProfileSerializer:
 
     @staticmethod
     def _common(block: dict, channel: str) -> dict:
-        """Fields every SensorConfig subclass shares."""
+        """Fields every SensorConfig subclass shares. Each noise block is built
+        inside its own place in the document, for `loc`."""
         noises = block.get("noises")
         if noises is not None and not isinstance(noises, list):
             raise ConfigurationError(
-                f"{channel} 'noises' must be a list of noise blocks"
+                f"{channel} 'noises' must be a list of noise blocks",
+                loc = ("noises",)
             )
+        noise = None
+        if block.get("noise") is not None:
+            with located("noise"):
+                noise = ProfileSerializer._noise(block["noise"], channel)
+        components = None
+        if noises is not None:
+            components = []
+            for index, component in enumerate(noises):
+                with located("noises", index):
+                    components.append(ProfileSerializer._noise(component, channel))
+            components = tuple(components)
         return {
-            "noise": (None if block.get("noise") is None
-                      else ProfileSerializer._noise(block["noise"], channel)),
-            "noises": (None if noises is None else tuple(
-                ProfileSerializer._noise(component, channel)
-                for component in noises)),
+            "noise": noise,
+            "noises": components,
             "saturation": block.get("saturation"),
             "decimation": int(block.get("decimation", 1)),
             "quantisation_bits": block.get("quantisation_bits"),
@@ -166,33 +182,37 @@ class ProfileSerializer:
 
     @staticmethod
     def _accelerometer(block: dict) -> AccelerometerConfig:
-        return AccelerometerConfig(
-            **ProfileSerializer._common(block, "accelerometer"),
-            bias = ProfileSerializer._vector(block.get("bias")),
-        )
+        with located("config", "accelerometer"):
+            return AccelerometerConfig(
+                **ProfileSerializer._common(block, "accelerometer"),
+                bias = ProfileSerializer._vector(block.get("bias")),
+            )
 
     @staticmethod
     def _gyroscope(block: dict) -> GyroscopeConfig:
         limit = block.get("bias_limit")
-        return GyroscopeConfig(
-            **ProfileSerializer._common(block, "gyroscope"),
-            bias = ProfileSerializer._vector(block.get("bias")),
-            bias_drift = ProfileSerializer._vector(block.get("bias_drift")),
-            bias_limit = None if limit is None else float(limit),
-        )
+        with located("config", "gyroscope"):
+            return GyroscopeConfig(
+                **ProfileSerializer._common(block, "gyroscope"),
+                bias = ProfileSerializer._vector(block.get("bias")),
+                bias_drift = ProfileSerializer._vector(block.get("bias_drift")),
+                bias_limit = None if limit is None else float(limit),
+            )
 
     @staticmethod
     def _magnetometer(block: dict) -> MagnetometerConfig:
-        if "hard_iron" in block:
-            raise ConfigurationError(
-                "magnetometer 'hard_iron' is no longer a profile field. Author "
-                "it in the scenario as the timeline config.authored.hard_iron "
-                "(body frame, uT), which may also vary over the run."
+        with located("config", "magnetometer"):
+            if "hard_iron" in block:
+                raise ConfigurationError(
+                    "magnetometer 'hard_iron' is no longer a profile field. "
+                    "Author it in the scenario as the timeline "
+                    "config.authored.hard_iron (body frame, uT), which may also "
+                    "vary over the run.", loc = ("hard_iron",)
+                )
+            return MagnetometerConfig(
+                **ProfileSerializer._common(block, "magnetometer"),
+                soft_iron = ProfileSerializer._matrix(block.get("soft_iron")),
             )
-        return MagnetometerConfig(
-            **ProfileSerializer._common(block, "magnetometer"),
-            soft_iron = ProfileSerializer._matrix(block.get("soft_iron")),
-        )
 
     @staticmethod
     def _vector(values) -> np.ndarray | None:

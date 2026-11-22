@@ -41,12 +41,14 @@ class GyroscopeConfig(SensorConfig):
         if self.bias is not None:
             if self.bias.shape != (3,):
                 raise ConfigurationError(
-                    f"gyroscope bias must be (3,); got {self.bias.shape}"
+                    f"gyroscope bias must be (3,); got {self.bias.shape}",
+                    loc = ("bias",)
                 )
             low, high = ranges.SensorRanges.BIAS["gyroscope"]
             if not np.all((low <= self.bias) & (self.bias <= high)):
                 raise ConfigurationError(
-                    f"gyroscope bias {self.bias} outside [{low}, {high}]"
+                    f"gyroscope bias {self.bias} outside [{low}, {high}]",
+                    loc = ("bias",)
                 )
 
 
@@ -54,13 +56,13 @@ class GyroscopeConfig(SensorConfig):
             if self.bias_drift.shape != (3,):
                 raise ConfigurationError(
                     f"gyroscope bias_drift must be (3,); got "
-                    f"{self.bias_drift.shape}"
+                    f"{self.bias_drift.shape}", loc = ("bias_drift",)
                 )
             low, high = ranges.SensorRanges.GYRO_BIAS_DRIFT
             if not np.all((low <= self.bias_drift) & (self.bias_drift <= high)):
                 raise ConfigurationError(
                     f"gyroscope bias_drift {self.bias_drift} outside "
-                    f"[{low}, {high}] rad/s^2"
+                    f"[{low}, {high}] rad/s^2", loc = ("bias_drift",)
                 )
 
         if self.bias_limit is not None:
@@ -68,17 +70,18 @@ class GyroscopeConfig(SensorConfig):
             if not (low <= self.bias_limit <= high):
                 raise ConfigurationError(
                     f"gyroscope bias_limit {self.bias_limit} outside "
-                    f"[{low}, {high}] rad/s"
+                    f"[{low}, {high}] rad/s", loc = ("bias_limit",)
                 )
             if self.bias_drift is None:
                 raise ConfigurationError(
                     "gyroscope declares bias_limit without bias_drift; a "
-                    "constant bias has nothing to limit"
+                    "constant bias has nothing to limit", loc = ("bias_limit",)
                 )
             if self.bias is not None and np.any(np.abs(self.bias) > self.bias_limit):
                 raise ConfigurationError(
                     f"gyroscope bias {self.bias} exceeds bias_limit "
-                    f"{self.bias_limit}; the limit would rewrite the bias at t=0"
+                    f"{self.bias_limit}; the limit would rewrite the bias at t=0",
+                    loc = ("bias_limit",)
                 )
 
     def bias_at(self, t: np.ndarray) -> np.ndarray | None:

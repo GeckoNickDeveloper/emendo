@@ -33,12 +33,14 @@ class AccelerometerConfig(SensorConfig):
         if self.bias is not None:
             if self.bias.shape != (3,):
                 raise ConfigurationError(
-                    f"accelerometer bias must be (3,); got {self.bias.shape}"
+                    f"accelerometer bias must be (3,); got {self.bias.shape}",
+                    loc = ("bias",)
                 )
             low, high = ranges.SensorRanges.BIAS["accelerometer"]
             if not np.all((low <= self.bias) & (self.bias <= high)):
                 raise ConfigurationError(
-                    f"accelerometer bias {self.bias} outside [{low}, {high}]"
+                    f"accelerometer bias {self.bias} outside [{low}, {high}]",
+                    loc = ("bias",)
                 )
 
         # A saturation limit below one g means a level, motionless body already
@@ -54,5 +56,5 @@ class AccelerometerConfig(SensorConfig):
                 f"accelerometer saturation {self.saturation} m/s^2 is below one "
                 f"g ({physical.Gravity.NOMINAL}), so a stationary level body "
                 f"already clips. If you meant g, multiply by "
-                f"{physical.Gravity.NOMINAL}."
+                f"{physical.Gravity.NOMINAL}.", loc = ("saturation",)
             )

@@ -21,7 +21,7 @@ are reconciled, and nobody reads a serializer to learn a format.
 import numpy as np
 
 from ..constants import schema
-from ..errors import ConfigurationError, EmendoError
+from ..errors import ConfigurationError, EmendoError, located
 from ..sensors.constraints import Limits, Zone
 from ..sensors.generators import (
     AuthoredData, Dipole, EndpointConditions, GeneratorConfig, Rest, Timeline,
@@ -47,7 +47,8 @@ class ScenarioSerializer:
         try:
             return ScenarioSerializer._build(data)
         except EmendoError as error:
-            raise ConfigurationError(f"{source}: {error}") from error
+            raise ConfigurationError(f"{source}: {error}",
+                                     loc = getattr(error, "loc", None)) from error
         except (KeyError, TypeError, ValueError) as error:
             raise ConfigurationError(
                 f"{source}: malformed scenario — {error}"
@@ -65,22 +66,7 @@ class ScenarioSerializer:
             version = data.get("version", ""),
             derived_from = data.get("derived_from", ""),
             config = GeneratorConfig(
-                authored = AuthoredData(
-                    anchor = tuple(float(v) for v in authored["anchor"]),
-                    date = float(authored["date"]),
-                    # value_shape is supplied HERE, not read from the file
-                    # (§4.4). The format already fixes it — a position timeline
-                    # is (3,) — so asking an author to declare it would be
-                    # asking them to write down something they cannot vary.
-                    position = ScenarioSerializer._timeline(authored["position"]),
-                    attitude = ScenarioSerializer._timeline(authored["attitude"]),
-                    hard_iron = (
-                        None if authored.get("hard_iron") is None
-                        else ScenarioSerializer._timeline(authored["hard_iron"])
-                    ),
-                    dipoles = ScenarioSerializer._dipoles(authored.get("dipoles")),
-                    rest = ScenarioSerializer._rest(authored.get("rest")),
-                ),
+                authored = ScenarioSerializer._authored(authored),
                 kinematic = config["kinematic"],
                 attitude = config["attitude"],
                 magnetic = config["magnetic"],
@@ -89,6 +75,28 @@ class ScenarioSerializer:
             ),
             limits = ScenarioSerializer._limits(data.get("limits", {})),
         )
+
+    @staticmethod
+    def _authored(authored: dict) -> AuthoredData:
+        """config.authored, built inside its own place in the document, for
+        `loc`."""
+        with located("config", "authored"):
+            return AuthoredData(
+                anchor = tuple(float(v) for v in authored["anchor"]),
+                date = float(authored["date"]),
+                # value_shape is supplied HERE, not read from the file (§4.4).
+                # The format already fixes it — a position timeline is (3,) —
+                # so asking an author to declare it would be asking them to
+                # write down something they cannot vary.
+                position = ScenarioSerializer._timeline(authored["position"]),
+                attitude = ScenarioSerializer._timeline(authored["attitude"]),
+                hard_iron = (
+                    None if authored.get("hard_iron") is None
+                    else ScenarioSerializer._timeline(authored["hard_iron"])
+                ),
+                dipoles = ScenarioSerializer._dipoles(authored.get("dipoles")),
+                rest = ScenarioSerializer._rest(authored.get("rest")),
+            )
 
     @staticmethod
     def _rest(block) -> Rest:
@@ -114,24 +122,27 @@ class ScenarioSerializer:
         if blocks is None:
             return ()
         if not isinstance(blocks, list):
-            raise ConfigurationError("dipoles must be a list of dipole blocks")
+            raise ConfigurationError("dipoles must be a list of dipole blocks",
+                                     loc = ("dipoles",))
         expected = {"centre", "heading", "dip", "diameter", "length",
                     "intensity", "enabled"}
         dipoles = []
         for index, block in enumerate(blocks):
             if set(block) != expected:
                 raise ConfigurationError(
-                    f"dipole {index} takes {sorted(expected)}; got {sorted(block)}"
+                    f"dipole {index} takes {sorted(expected)}; got {sorted(block)}",
+                    loc = ("dipoles", index)
                 )
-            dipoles.append(Dipole(
-                centre = np.asarray(block["centre"], dtype = np.float64),
-                heading = float(block["heading"]),
-                dip = float(block["dip"]),
-                diameter = float(block["diameter"]),
-                length = float(block["length"]),
-                intensity = float(block["intensity"]),
-                enabled = block["enabled"],
-            ))
+            with located("dipoles", index):
+                dipoles.append(Dipole(
+                    centre = np.asarray(block["centre"], dtype = np.float64),
+                    heading = float(block["heading"]),
+                    dip = float(block["dip"]),
+                    diameter = float(block["diameter"]),
+                    length = float(block["length"]),
+                    intensity = float(block["intensity"]),
+                    enabled = block["enabled"],
+                ))
         return tuple(dipoles)
 
     @staticmethod

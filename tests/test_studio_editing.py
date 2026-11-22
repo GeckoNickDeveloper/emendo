@@ -223,7 +223,7 @@ def test_a_selector_needing_more_keyframes_is_422(client):
     generators["spline_order"] = 5
     response = client.put("/api/scenario/active/generators", json = generators)
     assert response.status_code == 422
-    assert "keyframe" in response.get_json()["detail"]
+    assert "keyframe" in response.get_json()["detail"][0]["message"]
 
 
 def test_the_generator_attitude_is_not_the_attitude_timeline(client):
@@ -556,6 +556,16 @@ def test_a_dipole_over_ten_metres_is_422(client):
     assert response.status_code == 422
     assert _document(client)["config"]["authored"]["dipoles"] is None
 
+@pytest.mark.parametrize("field, value, path", [
+    ("heading", 360.0, "config.authored.dipoles.1.heading"),
+    ("length", 10.5, "config.authored.dipoles.1.length"),
+    ("centre", [999.99, 0.0, 0.0], "config.authored.dipoles.1"),  # a face is out
+])
+def test_a_refused_dipole_names_its_field(client, field, value, path):
+    response = client.put("/api/scenario/active/dipoles",
+                          json = {"dipoles": [MAGNET, dict(MAGNET, **{field: value})]})
+    assert response.status_code == 422
+    assert [finding["path"] for finding in response.get_json()["detail"]] == [path]
 
 @pytest.mark.parametrize("body", [
     {"dipoles": [dict(MAGNET, centre = [0.0, 0.0])]},             # two values
@@ -614,7 +624,9 @@ def test_a_rest_with_generators_that_do_not_stop_is_422(client):
     response = client.put("/api/scenario/active/rest",
                           json = {"before": 3.0, "after": 0.0})
     assert response.status_code == 422
-    assert "stops at its ends" in response.get_json()["detail"]
+    [finding] = response.get_json()["detail"]
+    assert finding["path"] is None                 # not located yet
+    assert "stops at its ends" in finding["message"]
     assert _document(client)["config"]["authored"]["rest"] is None
 
 

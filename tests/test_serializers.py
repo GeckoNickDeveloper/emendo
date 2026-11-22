@@ -28,7 +28,7 @@ import numpy as np
 import pytest
 
 from emendo.constants import schema
-from emendo.errors import ConfigurationError
+from emendo.errors import ConfigurationError, located
 from emendo.profiles import Profile, ProfileSerializer
 from emendo.scenarios import Scenario, ScenarioSerializer
 from emendo.sensors.noises import (
@@ -736,3 +736,99 @@ def test_a_rest_with_an_unknown_key_is_refused():
     data["config"]["authored"]["rest"] = {"before": 5.0, "durng": 1.0}
     with pytest.raises(ConfigurationError, match="durng"):
         ScenarioSerializer.from_dict(data)
+
+
+
+# ═══ Where a refusal sits: ConfigurationError.loc (v1.2.0) ═════════════════════
+
+def test_located_builds_the_path_outward():
+    with pytest.raises(ConfigurationError) as caught:
+        with located("config", "gyroscope"):
+            with located("noises", 1):
+                raise ConfigurationError("bad", loc=("density",))
+    assert caught.value.loc == ("config", "gyroscope", "noises", 1, "density")
+
+
+def test_located_leaves_an_unlocated_error_unlocated():
+    with pytest.raises(ConfigurationError) as caught:
+        with located("config", "gyroscope"):
+            raise ConfigurationError("somewhere")
+    assert caught.value.loc is None
+
+
+def _profile_loc(break_it):
+    data = profile_dict()
+    break_it(data["config"])
+    with pytest.raises(ConfigurationError) as caught:
+        ProfileSerializer.from_dict(data, source="p.json")
+    assert str(caught.value).startswith("p.json: ")      # the message is unchanged
+    return caught.value.loc
+
+
+@pytest.mark.parametrize("break_it, loc", [
+    (lambda c: c["accelerometer"]["noise"].update(density=1e9),
+     ("config", "accelerometer", "noise", "density")),
+    (lambda c: c["gyroscope"].update(noise=None, noises=[
+        {"kind": "white", "density": 1e-4}, {"kind": "white", "density": 1e9}]),
+     ("config", "gyroscope", "noises", 1, "density")),
+    (lambda c: c["gyroscope"].update(noise=None, noises=[
+        {"kind": "white", "density": 1e-4}, {"kind": "plaid"}]),
+     ("config", "gyroscope", "noises", 1, "kind")),
+    (lambda c: c["gyroscope"].update(noise=None, noises=[
+        {"kind": "white", "density": 1e-4}]),
+     ("config", "gyroscope", "noises")),
+    (lambda c: c["gyroscope"]["noise"].pop("f_low"),
+     ("config", "gyroscope", "noise")),
+    (lambda c: c["gyroscope"].update(bias_limit=0.1),
+     ("config", "gyroscope", "bias_limit")),
+    (lambda c: c["gyroscope"].update(bias_drift=[1e-5, 0, 0], bias_limit=1e-4),
+     ("config", "gyroscope", "bias_limit")),             # below the bias
+    (lambda c: c["accelerometer"].update(saturation=5.0),
+     ("config", "accelerometer", "saturation")),
+    (lambda c: c["accelerometer"].update(decimation=0),
+     ("config", "accelerometer", "decimation")),
+    (lambda c: c["magnetometer"].update(soft_iron=[[0.0] * 3] * 3),
+     ("config", "magnetometer", "soft_iron")),
+    (lambda c: c["magnetometer"].update(noise=None),
+     ("config", "magnetometer")),                         # neither noise nor noises
+])
+def test_profile_refusals_name_their_field(break_it, loc):
+    assert _profile_loc(break_it) == loc
+
+
+def test_a_profile_refusal_outside_the_scope_is_unlocated():
+    assert _profile_loc(lambda c: c["sampling"].update(frequency=-5.0)) is None
+
+
+def _scenario_loc(break_it):
+    data = _with_dipoles()
+    data["config"]["authored"]["dipoles"] = [dict(d) for d in DIPOLES]
+    break_it(data["config"]["authored"]["dipoles"])
+    with pytest.raises(ConfigurationError) as caught:
+        ScenarioSerializer.from_dict(data)
+    return caught.value.loc
+
+
+@pytest.mark.parametrize("break_it, loc", [
+    (lambda d: d[1].update(heading=360.0),
+     ("config", "authored", "dipoles", 1, "heading")),
+    (lambda d: d[0].update(diameter=11.0),
+     ("config", "authored", "dipoles", 0, "diameter")),
+    (lambda d: d[0].update(centre=[999.99, 0.0, 0.0]),
+     ("config", "authored", "dipoles", 0)),               # a face is out
+    (lambda d: d[0].update(colour="red"),
+     ("config", "authored", "dipoles", 0)),
+    (lambda d: d.extend([d[0]] * 32),
+     ("config", "authored", "dipoles")),
+])
+def test_dipole_refusals_name_their_field(break_it, loc):
+    assert _scenario_loc(break_it) == loc
+
+
+def test_a_scenario_refusal_outside_the_scope_is_unlocated():
+    data = scenario_dict()
+    data["config"]["spline_order"] = 5
+    data["config"]["kinematic"] = "quintic"
+    with pytest.raises(ConfigurationError) as caught:
+        ScenarioSerializer.from_dict(data)
+    assert caught.value.loc is None

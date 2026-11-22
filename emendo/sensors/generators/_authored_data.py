@@ -290,11 +290,12 @@ class AuthoredData:
         # ── Dipoles ───────────────────────────────────────────────────────────
         if not isinstance(self.dipoles, tuple) or not all(
                 isinstance(dipole, Dipole) for dipole in self.dipoles):
-            raise ConfigurationError("dipoles must be a tuple of Dipole")
+            raise ConfigurationError("dipoles must be a tuple of Dipole",
+                                     loc = ("dipoles",))
         if len(self.dipoles) > ranges.DipoleRanges.MAX_COUNT:
             raise ConfigurationError(
                 f"{len(self.dipoles)} dipoles; at most "
-                f"{ranges.DipoleRanges.MAX_COUNT}"
+                f"{ranges.DipoleRanges.MAX_COUNT}", loc = ("dipoles",)
             )
         if not isinstance(self.rest, Rest):
             raise ConfigurationError(

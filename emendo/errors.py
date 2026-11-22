@@ -13,6 +13,9 @@ DIFFERENTLY on them; a subclass nobody catches specifically is a docstring
 pretending to be a type.
 """
 
+# Imports
+from contextlib import contextmanager
+
 # Implementation
 class EmendoError(Exception):
     """Base for every error the library raises deliberately."""
@@ -25,7 +28,32 @@ class ConfigurationError(EmendoError):
 
     Distinct from a ValueError raised by numpy or scipy downstream: this one
     means the AUTHOR made a mistake, and the message is addressed to them.
+
+    `loc` SAYS WHERE, when known (v1.2.0): the path from the document's root
+    to the offending field, as keys and list indices. A class names only its
+    own field — ("heading",) — and whoever builds it adds the outer path
+    through `located`. None means not located (yet): never a guessed or half
+    path, so a client cannot pin a refusal to the wrong field.
     """
+
+    def __init__(self, message: str = "", *, loc = None):
+        super().__init__(message)
+        self.loc = None if loc is None else tuple(loc)
+
+
+@contextmanager
+def located(*parts):
+    """
+    Prefix the `loc` of a ConfigurationError raised inside by `parts`, if it
+    has one; an unlocated error passes through unlocated. Nested blocks build
+    the path outward, innermost first.
+    """
+    try:
+        yield
+    except ConfigurationError as error:
+        if error.loc is not None:
+            error.loc = (*parts, *error.loc)
+        raise
 
 
 class InsufficientKeyframesError(ConfigurationError):

@@ -99,7 +99,7 @@ class SensorConfig:
         if not (low <= self.decimation <= high):
             raise ConfigurationError(
                 f"{self.CHANNEL} decimation {self.decimation} outside "
-                f"[{low}, {high}]"
+                f"[{low}, {high}]", loc = ("decimation",)
             )
 
     def _check_saturation(self):
@@ -109,7 +109,7 @@ class SensorConfig:
         if not (low <= self.saturation <= high):
             raise ConfigurationError(
                 f"{self.CHANNEL} saturation {self.saturation} outside "
-                f"[{low}, {high}]"
+                f"[{low}, {high}]", loc = ("saturation",)
             )
 
     def _check_quantisation(self):
@@ -122,21 +122,23 @@ class SensorConfig:
             if self.quantisation_full_scale is not None:
                 raise ConfigurationError(
                     f"{self.CHANNEL} declares quantisation_full_scale without "
-                    f"quantisation_bits; the range quantises nothing"
+                    f"quantisation_bits; the range quantises nothing",
+                    loc = ("quantisation_full_scale",)
                 )
             return
 
         if self.quantisation_bits < 1:
             raise ConfigurationError(
                 f"{self.CHANNEL} quantisation_bits must be >= 1; "
-                f"got {self.quantisation_bits}"
+                f"got {self.quantisation_bits}", loc = ("quantisation_bits",)
             )
 
         if self.full_scale is None:
             raise ConfigurationError(
                 f"{self.CHANNEL} declares quantisation_bits but neither "
                 f"saturation nor quantisation_full_scale, so there is no range "
-                f"to quantise over. A converter without a range is not a thing."
+                f"to quantise over. A converter without a range is not a thing.",
+                loc = ("quantisation_bits",)
             )
 
         # An explicit full_scale may EXCEED saturation — an analog front end
@@ -147,7 +149,8 @@ class SensorConfig:
             raise ConfigurationError(
                 f"{self.CHANNEL} quantisation_full_scale {self.full_scale} is "
                 f"below saturation {self.saturation}; the converter would clip "
-                f"before the declared saturation limit"
+                f"before the declared saturation limit",
+                loc = ("quantisation_full_scale",)
             )
 
     def _check_noise(self):
@@ -168,7 +171,7 @@ class SensorConfig:
                 f"{self.CHANNEL} declares "
                 f"{'both' if self.noise is not None else 'neither'} 'noise' "
                 f"and 'noises'; exactly one is required (a noiseless channel "
-                f"declares the 'silent' kind)"
+                f"declares the 'silent' kind)", loc = ()
             )
 
         if self.noises is not None:
@@ -176,30 +179,37 @@ class SensorConfig:
             if not isinstance(self.noises, tuple) or len(self.noises) < minimum:
                 raise ConfigurationError(
                     f"{self.CHANNEL} 'noises' must be a tuple of at least "
-                    f"{minimum} processes; a single process is 'noise'"
+                    f"{minimum} processes; a single process is 'noise'",
+                    loc = ("noises",)
                 )
-            for component in self.noises:
+            for index, component in enumerate(self.noises):
                 if not isinstance(component, NoiseConfig):
                     raise ConfigurationError(
                         f"{self.CHANNEL} 'noises' holds "
-                        f"{type(component).__name__}, not a NoiseConfig"
+                        f"{type(component).__name__}, not a NoiseConfig",
+                        loc = ("noises", index)
                     )
                 if not any(f.name == "density" for f in fields(component)):
                     raise ConfigurationError(
                         f"{self.CHANNEL} 'noises' holds a "
                         f"{type(component).__name__}: a compound sums processes, "
-                        f"and one without a density adds nothing"
+                        f"and one without a density adds nothing",
+                        loc = ("noises", index)
                     )
 
         low, high = ranges.NoiseRanges.DENSITY[self.CHANNEL]
-        for component in self.components:
+        # Where each component sits in the document, for `loc`.
+        where = ((("noise",),) if self.noise is not None
+                 else tuple(("noises", index) for index in range(len(self.noises))))
+        for component, at in zip(self.components, where):
             if not any(f.name == "density" for f in fields(component)):
                 continue
             if not (low <= component.density <= high):
                 raise ConfigurationError(
                     f"{self.CHANNEL} noise density {component.density} outside "
                     f"[{low}, {high}] "
-                    f"{conventions.Units.NOISE_DENSITY[self.CHANNEL]}"
+                    f"{conventions.Units.NOISE_DENSITY[self.CHANNEL]}",
+                    loc = (*at, "density")
                 )
 
     # ── Derived ───────────────────────────────────────────────────────────────
