@@ -549,16 +549,17 @@ def test_limits_are_all_optional():
         assert field["required"] is False, name
 
 
-def test_unchecked_limit_says_so_in_its_prose():
+def test_the_sampled_limit_says_so_in_its_prose():
     """
-    max_angular_rate is declared but never evaluated in v1 — angular rate comes
-    from the attitude generator, which exposes no polynomial form. An author
-    setting it and receiving no verdict deserves to know why, and the
-    description is where studio reads that from.
+    max_angular_rate is checked on samples since v1.1.0 (C12), not exactly:
+    angular rate comes from the attitude generator, which exposes no
+    polynomial form. An author reading a grid-bound verdict deserves to know
+    why, and the description is where studio reads that from.
     """
     description = by_name(
         Capabilities.describe("Limits"))["max_angular_rate"]["description"]
-    assert "NOT CHECKED" in description
+    assert "NOT CHECKED" not in description
+    assert "on samples" in description
 
 
 # ═══ Reading the output ════════════════════════════════════════════════════════

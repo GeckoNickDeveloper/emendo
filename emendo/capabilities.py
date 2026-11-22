@@ -272,10 +272,11 @@ class Capabilities:
                         "under a cubic spline, continuous under a quintic."),
         "max_angular_rate": dict(
             type="float", unit="rad/s", range="ANGULAR_RATE",
-            description="DECLARED BUT NOT CHECKED in this version. Angular "
-                        "rate comes from the attitude generator, which exposes "
-                        "no polynomial form, so it cannot be evaluated exactly "
-                        "the way the other limits are."),
+            description="Checked on samples, not exactly: angular rate comes "
+                        "from the attitude generator, which exposes no "
+                        "polynomial form. A spike between two samples goes "
+                        "unseen, and its count, peak and spans depend on the "
+                        "grid."),
         "enforce": dict(
             type="enum", options="enforce",
             description="What a violation means. 'warn' records it and "

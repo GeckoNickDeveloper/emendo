@@ -915,13 +915,13 @@ def resting(before=2.0, after=1.5):
 
 
 @pytest.mark.parametrize("kinematic, attitude, order, refused", [
-    ("cubic", "clamped_spline", 3, "kinematic"),
-    ("quintic", "spline", 5, "attitude"),
-    ("quintic", "velocity_aligned", 5, "attitude"),
+    ("cubic", "clamped_spline", 3, "a kinematic"),
+    ("quintic", "spline", 5, "an attitude"),
+    ("quintic", "velocity_aligned", 5, "an attitude"),
 ])
 def test_a_rest_refuses_generators_that_do_not_stop(kinematic, attitude, order,
                                                     refused):
-    with pytest.raises(ConfigurationError, match=f"needs a {refused} generator"):
+    with pytest.raises(ConfigurationError, match=f"needs {refused} generator"):
         config(kinematic, attitude, order=order, data=with_rest())
 
 

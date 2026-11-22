@@ -45,7 +45,8 @@ class ConstraintReport:
     grid_rate: float                             # Hz the counts came from
 
     exceeded: Violation                          # EXACT verdict
-    peaks: dict[str, float]                      # EXACT maxima per constraint
+    peaks: dict[str, float]                      # EXACT maxima, limits' units
+                                                 #   (rate: rad/s; volume: m)
     spans: dict[str, list[tuple[float, float]]]  # EXACT violation intervals, s
     extent: tuple[np.ndarray, np.ndarray]        # EXACT per-axis position range
 
