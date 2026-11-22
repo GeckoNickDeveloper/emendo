@@ -642,10 +642,12 @@ def test_a_profile_with_hard_iron_is_refused_with_a_pointer():
 
 # ═══ Dipoles: config.authored.dipoles ═════════════════════════════════════════
 
-DIPOLES = [{"poles": [[1.0, 0.0, 0.0], [1.1, 0.0, 0.0]],
-            "intensity": 2.0e5, "enabled": True},
-           {"poles": [[0.0, 2.0, 0.0], [0.0, 2.0, 0.05]],
-            "intensity": 1.0e5, "enabled": False}]
+DIPOLES = [{"centre": [1.05, 0.0, 0.0], "heading": 90.0, "dip": 0.0,
+            "diameter": 0.02, "length": 0.1, "intensity": 2.0e5,
+            "enabled": True},
+           {"centre": [0.0, 2.0, 0.025], "heading": 0.0, "dip": -90.0,
+            "diameter": 0.01, "length": 0.05, "intensity": 1.0e5,
+            "enabled": False}]
 
 
 def _with_dipoles() -> dict:
@@ -673,7 +675,10 @@ def test_no_dipoles_is_omitted(value):
 @pytest.mark.parametrize("break_it, message", [
     (lambda d: d[0].update(colour="red"), "takes"),
     (lambda d: d[0].pop("enabled"), "takes"),
+    (lambda d: d[0].update(poles=[[0, 0, 0]] * 2), "takes"),   # v1.1.0 key
     (lambda d: d[0].update(intensity=0.0), "intensity"),
+    (lambda d: d[0].update(heading=360.0), "heading"),
+    (lambda d: d[0].update(length=10.5), "length"),
 ])
 def test_dipole_blocks_that_are_refused(break_it, message):
     data = _with_dipoles()

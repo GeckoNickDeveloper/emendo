@@ -555,8 +555,8 @@ def test_hard_iron_needs_triples():
 
 # ═══ Dipoles (ruling): in the ideal channel, published apart as truth ═════════
 
-MAGNET = Dipole(poles=np.array([[0.05, 0.0, 0.0], [0.15, 0.0, 0.0]]),
-                intensity=2.0e5, enabled=True)
+MAGNET = Dipole(centre=np.array([0.1, 0.0, 0.0]), heading=90.0, dip=0.0,
+                diameter=0.02, length=0.1, intensity=2.0e5, enabled=True)
 
 
 def truth_near_a_magnet(yaw=90.0, n=6):

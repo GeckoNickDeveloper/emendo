@@ -123,15 +123,27 @@ class TimelineRanges:                   # namespace, no instantiation
 
 class DipoleRanges:                     # namespace, no instantiation
     """
-    Bounds on authored dipoles (AuthoredData.dipoles).
+    Bounds on authored dipoles (AuthoredData.dipoles), uniformly magnetised
+    cylinders since v1.2.0.
 
-    INTENSITY is one pole's field at its own surface, strictly positive.
-    Ceiling by ruling: 5 T is past any permanent magnet. Typical small
-    neodymium magnets are 1e5-5e5 uT (0.1-0.5 T).
+    HEADING and DIP place the south-to-north axis as a compass needle: heading
+    clockwise from north, high end exclusive (360 is 0); dip below the
+    horizontal, both ends included.
+
+    DIAMETER and LENGTH: ceiling by ruling, 10 m. [UNSOURCED] The 1 mm floor
+    keeps the closed form away from a degenerate cylinder.
+
+    INTENSITY is |B| at the cylinder's centre, strictly positive, and also the
+    most a dipole adds anywhere (the cap). Ceiling by ruling: 5 T is past any
+    permanent magnet. Small neodymium magnets read 1e5-1e6 uT there.
 
     [UNSOURCED] MAX_COUNT: a malformed file must not ask for an unbounded sum
     per sample; 32 is generous for a test scenario.
     """
+    HEADING            = (0.0, 360.0)       # deg, high exclusive
+    DIP                = (-90.0, 90.0)      # deg
+    DIAMETER           = (1.0e-3, 10.0)     # m
+    LENGTH             = (1.0e-3, 10.0)     # m
     INTENSITY          = (0.0, 5.0e6)       # uT, low exclusive
     MAX_COUNT          = 32
 
@@ -309,3 +321,9 @@ class Epsilons:                         # namespace, no instantiation
     # built by linspace and sliced agrees to float64 noise; anything larger is
     # a grid that does not nest. Set by ruling (B1 / C1), not unsourced.
     GRID_ALIGNMENT     = 1.0e-9             # s
+    
+    # §5.10 — a cylinder's field is singular, logarithmically, on the rims of
+    # its faces, where the complementary modulus kc of Derby-Olbert's elliptic
+    # integrals reaches 0. kc^2 is floored here so the field stays finite; the
+    # dipole's cap clips what comes out.
+    DIPOLE_RIM         = 1.0e-12            # dimensionless, kc^2

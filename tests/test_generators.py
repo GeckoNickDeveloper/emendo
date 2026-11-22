@@ -652,78 +652,149 @@ def test_scipy_bspline_assumptions():
 
 
 
-# ═══ Dipoles (ruling): two charged spheres per dipole ══════════════════════════
+# ═══ Dipoles (ruling): uniformly magnetised cylinders, v1.2.0 ═════════════════
 
-A = physical.Dipoles.POLE_RADIUS
-B0 = 2.0e5                                       # uT, a small neodymium magnet
-NORTH, SOUTH = np.array([0.0, 0.0, 0.0]), np.array([0.1, 0.0, 0.0])
-L = 0.1
+B0 = 2.0e5                                       # uT at the centre
+DIAMETER, LENGTH = 0.02, 0.05                    # m, a small neodymium rod
+CENTRE = np.array([0.0, 0.0, 0.0])
 
 
-def dipole(north=NORTH, south=SOUTH, intensity=B0, enabled=True):
-    return Dipole(poles=np.array([north, south], float), intensity=intensity,
+def dipole(centre=CENTRE, heading=90.0, dip=0.0, diameter=DIAMETER,
+           length=LENGTH, intensity=B0, enabled=True):
+    """Default: axis pointing East, north face at +E."""
+    return Dipole(centre=np.asarray(centre, float), heading=heading, dip=dip,
+                  diameter=diameter, length=length, intensity=intensity,
                   enabled=enabled)
 
 
-def test_the_pole_radius_is_one_cubic_centimetre():
-    assert 4.0 / 3.0 * np.pi * A ** 3 == pytest.approx(physical.Dipoles.POLE_VOLUME,
-                                                       rel=1e-12)
+def on_axis(z, a=DIAMETER / 2, b=LENGTH / 2, intensity=B0):
+    """The textbook on-axis field of a uniformly magnetised cylinder, scaled
+    so the centre reads `intensity`: independent of Derby-Olbert."""
+    mu0_m = intensity * np.hypot(a, b) / b
+    return mu0_m / 2 * ((z + b) / np.hypot(z + b, a) - (z - b) / np.hypot(z - b, a))
 
 
-def test_the_surface_of_a_pole_reads_its_intensity():
-    """On the axis, just outside north, away from south: own pole B0, minus
-    south's B0 (a / (L + a))^2, both along the axis."""
-    point = NORTH - np.array([A, 0.0, 0.0])
-    field = dipole().field(point[None])[0]
-    expected = -(B0 - B0 * (A / (L + A)) ** 2)            # points away from north
-    np.testing.assert_allclose(field, [expected, 0.0, 0.0], rtol=1e-12)
+@pytest.mark.parametrize("heading, dip, expected", [
+    (0.0, 0.0, [0.0, 1.0, 0.0]),                 # north
+    (90.0, 0.0, [1.0, 0.0, 0.0]),                # east: clockwise from north
+    (0.0, 90.0, [0.0, 0.0, -1.0]),               # positive dip points down
+    (180.0, -30.0, [0.0, -np.cos(np.radians(30)), 0.5]),
+])
+def test_the_axis_is_placed_as_a_compass_needle(heading, dip, expected):
+    np.testing.assert_allclose(dipole(heading=heading, dip=dip).axis, expected,
+                               atol=1e-15)
 
 
-def test_the_centre_of_a_pole_feels_only_the_other_pole():
-    field = dipole().field(NORTH[None])[0]
-    np.testing.assert_allclose(field, [B0 * (A / L) ** 2, 0.0, 0.0], rtol=1e-12)
+def test_the_faces_are_north_then_south():
+    north, south = dipole().faces
+    np.testing.assert_allclose(north, [LENGTH / 2, 0.0, 0.0], atol=1e-15)
+    np.testing.assert_allclose(south, [-LENGTH / 2, 0.0, 0.0], atol=1e-15)
 
 
-def test_the_field_is_continuous_at_the_sphere_surface():
-    lone = dipole(south=[1.0, 0.0, 0.0])                 # far enough to be smooth
-    direction = np.array([0.0, 1.0, 0.0])
-    inside = lone.field((NORTH + A * (1 - 1e-9) * direction)[None])[0]
-    outside = lone.field((NORTH + A * (1 + 1e-9) * direction)[None])[0]
-    np.testing.assert_allclose(inside, outside, rtol=1e-6)
+def test_the_centre_reads_its_intensity_along_the_axis():
+    field = dipole(heading=30.0, dip=20.0).field(CENTRE[None])[0]
+    np.testing.assert_allclose(field, B0 * dipole(heading=30.0, dip=20.0).axis,
+                               rtol=1e-12)
 
 
-def test_far_away_it_is_a_dipole():
-    """On the axis at R >> L: |B| -> 2 B0 a^2 L / R^3 (k q = B0 a^2)."""
-    R = 100.0 * L
-    point = (NORTH + SOUTH) / 2 + np.array([R, 0.0, 0.0])
-    field = dipole().field(point[None])[0]
-    assert np.linalg.norm(field) == pytest.approx(2 * B0 * A ** 2 * L / R ** 3,
-                                                  rel=1e-3)
+@pytest.mark.parametrize("z", [0.01, 0.0249, 0.03, 0.2, -0.07])
+def test_on_the_axis_it_is_the_textbook_cylinder(z):
+    field = dipole().field(np.array([[z, 0.0, 0.0]]))[0]
+    np.testing.assert_allclose(field, [on_axis(z), 0.0, 0.0], rtol=1e-12,
+                               atol=1e-9)
 
 
-def test_swapping_the_poles_reverses_the_field():
-    points = np.random.default_rng(1).uniform(-1.0, 1.0, (50, 3))
-    np.testing.assert_allclose(dipole(SOUTH, NORTH).field(points),
-                               -dipole().field(points), rtol=1e-12)
+@pytest.mark.parametrize("rho, z", [(0.006, 0.01), (0.03, 0.04), (0.05, -0.03)])
+def test_off_the_axis_it_is_biot_savart(rho, z):
+    """The sheet current K = M, integrated directly with scipy: an
+    independent check of the closed form, inside and outside the magnet."""
+    from scipy.integrate import dblquad
+
+    a, b = DIAMETER / 2, LENGTH / 2
+
+    def element(zs, phi, component):
+        r = np.array([rho - a * np.cos(phi), -a * np.sin(phi), z - zs])
+        dl = np.array([-np.sin(phi), np.cos(phi), 0.0])
+        return np.cross(dl, r)[component] / np.linalg.norm(r) ** 3
+
+    mu0_m = B0 * np.hypot(a, b) / b
+    radial, axial = (mu0_m * a / (4 * np.pi) * dblquad(
+        lambda phi, zs: element(zs, phi, component), -b, b, 0.0, 2 * np.pi,
+        epsabs=1e-12, epsrel=1e-10)[0] for component in (0, 2))
+    # axis East: local z is E, local rho (the x of the integral) is N
+    field = dipole().field(np.array([[z, rho, 0.0]]))[0]
+    np.testing.assert_allclose(field, [axial, radial, 0.0], rtol=1e-7, atol=1e-6)
+
+
+def test_far_away_it_is_a_point_dipole():
+    """m = M pi a^2 2b, so mu0 m / 4 pi = intensity sqrt(a^2 + b^2) a^2 / 2."""
+    a, b = DIAMETER / 2, LENGTH / 2
+    strength = B0 * np.hypot(a, b) * a * a / 2       # uT m^3
+    R = 100.0 * LENGTH
+    along = dipole().field(np.array([[R, 0.0, 0.0]]))[0]
+    across = dipole().field(np.array([[0.0, R, 0.0]]))[0]
+    np.testing.assert_allclose(along, [2 * strength / R ** 3, 0, 0], rtol=1e-3,
+                               atol=1e-12)
+    np.testing.assert_allclose(across, [-strength / R ** 3, 0, 0], rtol=1e-3,
+                               atol=1e-12)
+
+
+def test_reversing_the_axis_reverses_the_field():
+    points = np.random.default_rng(1).uniform(-0.2, 0.2, (50, 3))
+    forward = dipole(heading=40.0, dip=25.0)
+    backward = dipole(heading=220.0, dip=-25.0)
+    np.testing.assert_allclose(backward.field(points), -forward.field(points),
+                               rtol=1e-9, atol=1e-9)
+
+
+@pytest.mark.parametrize("diameter, length", [(0.02, 0.05), (0.04, 0.004),
+                                              (0.004, 0.1)])
+def test_the_field_is_capped_at_the_intensity_everywhere(diameter, length):
+    """A disc reads several times its centre near its rims, and the rims
+    themselves are singular: the cap holds through all of it, finite."""
+    magnet = dipole(diameter=diameter, length=length)
+    a, b = diameter / 2, length / 2
+    rng = np.random.default_rng(3)
+    points = np.vstack([
+        rng.uniform(-2 * max(a, b), 2 * max(a, b), (2000, 3)),
+        [[b, a, 0.0], [-b, 0.0, a], [0.0, a, 0.0], [b, 0.0, 0.0]],  # rims, wall
+    ])
+    magnitude = np.linalg.norm(magnet.field(points), axis=1)
+    assert np.all(np.isfinite(magnitude))
+    assert magnitude.max() == pytest.approx(B0, rel=1e-12)
+    assert np.all(magnitude <= B0 * (1 + 1e-12))
+
+
+def test_the_cap_keeps_the_direction():
+    disc = dipole(diameter=0.04, length=0.004)
+    point = np.array([[0.0, 0.0199, 0.0]])          # inside, near the wall
+    field = disc.field(point)[0]
+    assert np.linalg.norm(field) == pytest.approx(B0, rel=1e-12)
+    np.testing.assert_allclose(field / B0, disc.axis, atol=1e-6)
 
 
 @pytest.mark.parametrize("arguments, message", [
-    (dict(poles=np.zeros(3)), r"\(2,3\)"),
-    (dict(poles=np.array([[0.0, 0, 0], [2 * A * 0.99, 0, 0]])), "overlap"),
-    (dict(poles=np.array([[0.0, 0, 0], [2000.0, 0, 0]])), "outside"),
+    (dict(centre=np.zeros(2)), r"\(3,\)"),
+    (dict(centre=np.array([np.nan, 0.0, 0.0])), "NaN"),
+    (dict(heading=360.0), "heading"),
+    (dict(heading=-0.1), "heading"),
+    (dict(dip=90.1), "dip"),
+    (dict(diameter=0.0), "diameter"),
+    (dict(diameter=10.01), "diameter"),
+    (dict(length=10.01), "length"),
+    (dict(centre=np.array([999.99, 0.0, 0.0])), "outside"),
     (dict(intensity=0.0), "intensity"),
     (dict(intensity=5.0e6 + 1.0), "intensity"),
     (dict(enabled=1), "bool"),
 ])
 def test_dipoles_that_are_refused(arguments, message):
-    values = dict(poles=np.array([NORTH, SOUTH]), intensity=B0, enabled=True)
-    values.update(arguments)
     with pytest.raises(ConfigurationError, match=message):
-        Dipole(**values)
+        dipole(**arguments)
 
 
-def test_the_poles_may_touch():
-    dipole(south=[2 * A, 0.0, 0.0])
+def test_the_largest_dipole_is_ten_metres():
+    dipole(diameter=ranges.DipoleRanges.DIAMETER[1],
+           length=ranges.DipoleRanges.LENGTH[1])
 
 
 def with_dipoles(*dipoles):
@@ -741,10 +812,11 @@ def test_at_most_max_count_dipoles():
 def test_dipoles_enter_the_hash_only_when_declared():
     plain = authored().authored_hash
     assert with_dipoles().authored_hash == plain
-    hashes = {with_dipoles(dipole()).authored_hash,
-              with_dipoles(dipole(enabled=False)).authored_hash,
-              with_dipoles(dipole(intensity=3.0e5)).authored_hash, plain}
-    assert len(hashes) == 4
+    variants = [dipole(), dipole(enabled=False), dipole(intensity=3.0e5),
+                dipole(heading=91.0), dipole(dip=1.0), dipole(diameter=0.03),
+                dipole(length=0.06), dipole(centre=[0.0, 0.0, 0.1])]
+    hashes = {with_dipoles(variant).authored_hash for variant in variants}
+    assert len(hashes | {plain}) == len(variants) + 1
 
 
 def generator_with(*dipoles):
@@ -764,13 +836,21 @@ def test_without_dipoles_the_field_is_the_ambient_field_itself():
 
 
 def test_the_field_is_ambient_plus_the_enabled_dipoles():
-    on, off = dipole(), dipole(north=[0, 0.3, 0], south=[0, 0.4, 0], enabled=False)
+    on, off = dipole(), dipole(centre=[0, 0.3, 0], enabled=False)
     generator = generator_with(on, off)
     np.testing.assert_allclose(generator.dipole_field(POINTS), on.field(POINTS),
                                rtol=0, atol=1e-9)
     np.testing.assert_allclose(generator.magnetic(POINTS),
                                generator.magnetic_generator.ambient(POINTS)
                                + on.field(POINTS), rtol=0, atol=1e-9)
+
+
+def test_each_dipole_is_capped_before_the_sum():
+    """Two coincident dipoles read twice the cap at their shared centre: the
+    cap is per dipole, not on the total (ruling)."""
+    generator = generator_with(dipole(), dipole())
+    total = generator.dipole_field(CENTRE[None])[0]
+    assert np.linalg.norm(total) == pytest.approx(2 * B0, rel=1e-12)
 
 
 def test_all_disabled_is_zeros_not_none():
@@ -975,5 +1055,5 @@ def test_the_elements_are_plausible_for_central_italy():
 
 def test_dipoles_never_move_the_elements():
     plain = generator_with().magnetic_generator.elements()
-    disturbed = generator_with(dipole(north=[0.0, 0.0, 0.0], south=[0.1, 0.0, 0.0]))
+    disturbed = generator_with(dipole())
     assert disturbed.magnetic_generator.elements() == plain

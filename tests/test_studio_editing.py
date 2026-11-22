@@ -517,8 +517,8 @@ def test_the_hard_iron_key_is_required(client):
 
 # ─── Dipoles ──────────────────────────────────────────────────────────────────
 
-MAGNET = {"poles": [[0.05, 0.0, 0.0], [0.15, 0.0, 0.0]],
-          "intensity": 2.0e5, "enabled": True}
+MAGNET = {"centre": [0.1, 0.0, 0.0], "heading": 90.0, "dip": 0.0,
+          "diameter": 0.02, "length": 0.1, "intensity": 2.0e5, "enabled": True}
 
 
 def test_a_document_without_dipoles_shows_null(client):
@@ -549,16 +549,17 @@ def test_dipoles_disturb_the_authored_field(client):
     assert not np.allclose(undisturbed, field())
 
 
-def test_overlapping_poles_are_422(client):
-    overlapping = dict(MAGNET, poles = [[0.0, 0.0, 0.0], [0.001, 0.0, 0.0]])
+def test_a_dipole_over_ten_metres_is_422(client):
+    oversized = dict(MAGNET, length = 10.5)
     response = client.put("/api/scenario/active/dipoles",
-                          json = {"dipoles": [overlapping]})
+                          json = {"dipoles": [oversized]})
     assert response.status_code == 422
     assert _document(client)["config"]["authored"]["dipoles"] is None
 
 
 @pytest.mark.parametrize("body", [
-    {"dipoles": [dict(MAGNET, poles = [[0.0, 0.0, 0.0]])]},       # one pole
+    {"dipoles": [dict(MAGNET, centre = [0.0, 0.0])]},             # two values
+    {"dipoles": [dict(MAGNET, poles = [[0.0, 0.0, 0.0]] * 2)]},   # v1.1.0 key
     {"dipoles": [dict(MAGNET, colour = "red")]},                  # unknown key
     {"dipoles": None},                                            # [] removes
     {},

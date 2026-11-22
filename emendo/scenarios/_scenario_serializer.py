@@ -108,13 +108,15 @@ class ScenarioSerializer:
     def _dipoles(blocks) -> tuple[Dipole, ...]:
         """
         Absent, null and [] all mean no dipoles. Each block is exactly
-        {poles, intensity, enabled}; an extra key is a typo, not a comment.
+        {centre, heading, dip, diameter, length, intensity, enabled}; an extra
+        key is a typo, not a comment. Angles stay in degrees, as authored.
         """
         if blocks is None:
             return ()
         if not isinstance(blocks, list):
             raise ConfigurationError("dipoles must be a list of dipole blocks")
-        expected = {"poles", "intensity", "enabled"}
+        expected = {"centre", "heading", "dip", "diameter", "length",
+                    "intensity", "enabled"}
         dipoles = []
         for index, block in enumerate(blocks):
             if set(block) != expected:
@@ -122,7 +124,11 @@ class ScenarioSerializer:
                     f"dipole {index} takes {sorted(expected)}; got {sorted(block)}"
                 )
             dipoles.append(Dipole(
-                poles = np.asarray(block["poles"], dtype = np.float64),
+                centre = np.asarray(block["centre"], dtype = np.float64),
+                heading = float(block["heading"]),
+                dip = float(block["dip"]),
+                diameter = float(block["diameter"]),
+                length = float(block["length"]),
                 intensity = float(block["intensity"]),
                 enabled = block["enabled"],
             ))
@@ -250,7 +256,11 @@ class ScenarioSerializer:
 
         if authored.dipoles:
             block["config"]["authored"]["dipoles"] = [
-                {"poles": dipole.poles.tolist(),
+                {"centre": dipole.centre.tolist(),
+                 "heading": float(dipole.heading),
+                 "dip": float(dipole.dip),
+                 "diameter": float(dipole.diameter),
+                 "length": float(dipole.length),
                  "intensity": float(dipole.intensity),
                  "enabled": bool(dipole.enabled)}
                 for dipole in authored.dipoles

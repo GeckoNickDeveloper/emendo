@@ -132,9 +132,15 @@ class Rest(_Body):
     after: float
 
 class Dipole(_Body):
-    """One dipole: poles [north, south] as ENU points (m), one pole's surface
-    field (uT), on or off for the whole run. Everything else is emendo's (422)."""
-    poles: tuple[Triple, Triple]
+    """One dipole, a cylinder: centre as an ENU point (m), the south-to-north
+    axis as heading and dip (deg), diameter and length (m), the field at its
+    centre (uT), on or off for the whole run. Everything else is emendo's
+    (422)."""
+    centre: Triple
+    heading: float
+    dip: float
+    diameter: float
+    length: float
     intensity: float
     enabled: bool
 

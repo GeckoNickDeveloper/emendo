@@ -199,16 +199,12 @@ class Magnetic:                         # namespace, no instantiation
 
 class Dipoles:                          # namespace, no instantiation
     """
-    The pole model of a magnetic dipole (ruling of 17 November 2026).
+    The model of a magnetic dipole (ruling of 17 November 2026; v1.2.0).
 
-    Each pole is a uniformly charged sphere of fixed volume — a constant, not
-    an authored field. [UNSOURCED, by ruling] 1 cm^3 is the order of a small
-    neodymium magnet.
+    A uniformly magnetised cylinder whose every dimension is authored (§5.10),
+    so the model itself needs no constant. The pole spheres of v1.1.0, and
+    their fixed 1 cm^3 volume, are gone with it.
     """
-    POLE_VOLUME        = 1.0e-6                 # m^3
-
-    # Identity: POLE_RADIUS == (3 * POLE_VOLUME / (4 * pi)) ** (1/3), ~6.2 mm.
-    POLE_RADIUS        = 0.006203504908994002   # m
 
 class Time:                             # namespace, no instantiation
     """

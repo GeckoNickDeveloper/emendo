@@ -369,8 +369,9 @@ class AuthoredData:
 
         HARD IRON, REST AND DIPOLES ARE APPENDED ONLY WHEN PRESENT, after
         everything else, so a scenario without them keeps the hash it had
-        before they existed. Each dipole contributes its poles, its intensity
-        and its enabled flag, in declaration order.
+        before they existed. Each dipole contributes its centre, then its
+        heading, dip, diameter, length, intensity and enabled flag, in
+        declaration order.
         """
         digest = hashlib.sha256()
         arrays = [
@@ -384,8 +385,10 @@ class AuthoredData:
         if self.rest.declared:
             arrays += [np.asarray([self.rest.before, self.rest.after])]
         for dipole in self.dipoles:
-            arrays += [dipole.poles,
-                       np.asarray([dipole.intensity, float(dipole.enabled)])]
+            arrays += [dipole.centre,
+                       np.asarray([dipole.heading, dipole.dip, dipole.diameter,
+                                   dipole.length, dipole.intensity,
+                                   float(dipole.enabled)])]
         for array in arrays:
             digest.update(np.ascontiguousarray(array, dtype = np.float64).tobytes())
         return digest.hexdigest()

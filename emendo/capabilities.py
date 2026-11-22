@@ -390,14 +390,31 @@ class Capabilities:
             description="World magnetic disturbances: at most "
                         "DipoleRanges.MAX_COUNT dipoles whose enabled members "
                         "add to the anchor field at every position."),
-        "poles": dict(
-            type="matrix", shape=(2, 3), unit="m", range="COORDINATE",
-            description="The two poles as ENU points, [north, south]. Length "
-                        "and axis follow; the pole spheres may not overlap."),
+        "centre": dict(
+            type="vector", shape=(3,), unit="m", range="COORDINATE",
+            description="The cylinder's centre as an ENU point. Both faces' "
+                        "centres must lie within the same bounds."),
+        "heading": dict(
+            type="float", unit="deg", range="HEADING",
+            description="Direction of the axis from the south face to the "
+                        "north face, clockwise from north, as a compass "
+                        "needle. 360 is 0."),
+        "dip": dict(
+            type="float", unit="deg", range="DIP",
+            description="The axis's angle below the horizontal, as magnetic "
+                        "dip: positive points the north face down."),
+        "diameter": dict(
+            type="float", unit="m", range="DIAMETER",
+            description="The cylinder's diameter."),
+        "length": dict(
+            type="float", unit="m", range="LENGTH",
+            description="The cylinder's length, face to face, along its axis."),
         "intensity": dict(
             type="float", unit="uT", range="INTENSITY",
-            description="One pole's field at its own surface. Small neodymium "
-                        "magnets are 1e5 to 5e5 uT."),
+            description="The field at the cylinder's centre, above 0. Also "
+                        "the most the dipole adds anywhere: its field is "
+                        "capped there. Small neodymium magnets read 1e5 to "
+                        "1e6 uT."),
         "enabled": dict(
             type="bool",
             description="Whether the dipole adds to the field, for the whole "

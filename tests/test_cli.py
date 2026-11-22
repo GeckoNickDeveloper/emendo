@@ -632,8 +632,9 @@ def test_without_hard_iron_the_artifact_has_no_hard_iron_array(files):
 def _dipole_run(files, enabled = True, name = "dipoles"):
     scenario = _templates.scenario()
     scenario["config"]["authored"]["dipoles"] = [
-        {"poles": [[0.05, 0.0, 0.0], [0.15, 0.0, 0.0]],
-         "intensity": 2.0e5, "enabled": enabled}]
+        {"centre": [0.1, 0.0, 0.0], "heading": 90.0, "dip": 0.0,
+         "diameter": 0.02, "length": 0.1, "intensity": 2.0e5,
+         "enabled": enabled}]
     path = files["dir"] / f"{name}.json"
     path.write_text(json.dumps(scenario), encoding = "utf-8")
     assert main(["generate", "-S", str(path), "-I", files["I"],

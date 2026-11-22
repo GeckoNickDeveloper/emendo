@@ -780,8 +780,16 @@ def test_dipoles_are_described():
     assert authored["dipoles"]["type"] == "ref_list"
     assert authored["dipoles"]["target"] == "Dipole"
     dipole = by_name(Capabilities.describe("Dipole"))
-    assert dipole["poles"]["shape"] == [2, 3]
-    assert dipole["intensity"]["range"] == list(ranges.DipoleRanges.INTENSITY)
+    assert "poles" not in dipole
+    assert dipole["centre"]["shape"] == [3]
+    assert dipole["centre"]["range"] == list(ranges.ZoneRanges.COORDINATE)
+    for name, bounds, unit in (("heading", ranges.DipoleRanges.HEADING, "deg"),
+                               ("dip", ranges.DipoleRanges.DIP, "deg"),
+                               ("diameter", ranges.DipoleRanges.DIAMETER, "m"),
+                               ("length", ranges.DipoleRanges.LENGTH, "m"),
+                               ("intensity", ranges.DipoleRanges.INTENSITY, "uT")):
+        assert dipole[name]["range"] == list(bounds)
+        assert dipole[name]["unit"] == unit
     assert dipole["enabled"]["type"] == "bool"
 
 
