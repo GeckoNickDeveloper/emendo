@@ -22,7 +22,8 @@ realizations would tighten it at a runtime cost; the marked test shows where.
 import numpy as np
 import pytest
 
-from emendo.constants import conventions
+from emendo.constants import conventions, ranges
+from emendo.errors import ConfigurationError
 from emendo.sensors.noises import (
     NoiseRegistry,
     SilentNoiseConfig,
@@ -439,3 +440,39 @@ def test_kinds_are_ordered_by_slope():
     order = ["brown", "pink", "white", "blue", "violet"]
     values = [measured[k] for k in order]
     assert all(a < b for a, b in zip(values, values[1:])), measured
+    
+# ─── Frequencies: ranges and orderings (NoiseConfig.__post_init__) ─────────────
+
+@pytest.mark.parametrize("config_class, fields, loc", [
+    (PinkNoiseConfig,   dict(f_ref=1.0, f_low=1.0),    "f_low"),    # equal: no plateau
+    (BrownNoiseConfig,  dict(f_ref=1.0, f_low=2.0),    "f_low"),
+    (BlueNoiseConfig,   dict(f_ref=10.0, f_high=10.0), "f_high"),
+    (VioletNoiseConfig, dict(f_ref=10.0, f_high=5.0),  "f_high"),
+])
+def test_the_corners_must_sit_on_their_side_of_f_ref(config_class, fields, loc):
+    with pytest.raises(ConfigurationError, match=loc) as caught:
+        config_class(density=1.0, **fields)
+    assert caught.value.loc == (loc,)
+
+
+@pytest.mark.parametrize("config_class, fields, loc", [
+    (PinkNoiseConfig,  dict(f_ref=ranges.NoiseRanges.F_REF[1] * 2, f_low=1.0), "f_ref"),
+    (PinkNoiseConfig,  dict(f_ref=1.0, f_low=0.0),                             "f_low"),
+    (BlueNoiseConfig,  dict(f_ref=1.0, f_high=ranges.NoiseRanges.F_HIGH[1] * 2), "f_high"),
+    (BlueNoiseConfig,  dict(f_ref=-1.0, f_high=10.0),                          "f_ref"),
+])
+def test_the_frequencies_are_within_their_ranges(config_class, fields, loc):
+    with pytest.raises(ConfigurationError, match="outside") as caught:
+        config_class(density=1.0, **fields)
+    assert caught.value.loc == (loc,)
+
+
+def test_a_bad_corner_is_located_in_the_profile():
+    from emendo.profiles import ProfileSerializer
+    from emendo.studio import _templates
+    data = _templates.profile()
+    data["config"]["gyroscope"]["noise"] = {"kind": "pink", "density": 1e-4,
+                                            "f_ref": 1.0, "f_low": 5.0}
+    with pytest.raises(ConfigurationError) as caught:
+        ProfileSerializer.from_dict(data)
+    assert caught.value.loc == ("config", "gyroscope", "noise", "f_low")

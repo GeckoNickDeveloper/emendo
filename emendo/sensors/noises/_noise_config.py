@@ -36,6 +36,7 @@ practice; duplication here is cheaper than structure.
 from dataclasses import dataclass
 
 from ...constants import ranges
+from ...errors import ConfigurationError
 
 # Implementation
 @dataclass(frozen = True, kw_only = True)
@@ -47,6 +48,11 @@ class NoiseConfig:
     directly is a bug — the guard rejects it — because a channel with an
     unspecified process is not the same as a channel with no process, and the
     latter has a name: SilentNoiseConfig.
+    
+    THE FREQUENCIES ARE CHECKED HERE, ONCE, for every kind that has them:
+    f_ref, f_low and f_high within NoiseRanges, then the two orderings a range
+    cannot express (ORDERING NOTE). Reflected rather than per kind, as the
+    density check is, so a future kind with a corner gains them for free.
     """
 
     def __post_init__(self):
@@ -56,7 +62,32 @@ class NoiseConfig:
                 "Use a concrete kind; for a noiseless channel use "
                 "SilentNoiseConfig."
             )
+            
 
+        name = type(self).__name__
+        for field, (low, high) in (("f_ref", ranges.NoiseRanges.F_REF),
+                                   ("f_low", ranges.NoiseRanges.F_LOW),
+                                   ("f_high", ranges.NoiseRanges.F_HIGH)):
+            value = getattr(self, field, None)
+            if value is not None and not (low <= value <= high):
+                raise ConfigurationError(
+                    f"{name} {field} {value} outside [{low}, {high}] Hz",
+                    loc = (field,)
+                )
+
+        f_ref = getattr(self, "f_ref", None)
+        f_low = getattr(self, "f_low", None)
+        f_high = getattr(self, "f_high", None)
+        if f_low is not None and not f_low < f_ref:
+            raise ConfigurationError(
+                f"{name} f_low {f_low} must be below f_ref {f_ref}: the "
+                f"plateau corner sits under the reference", loc = ("f_low",)
+            )
+        if f_high is not None and not f_ref < f_high:
+            raise ConfigurationError(
+                f"{name} f_high {f_high} must be above f_ref {f_ref}: the "
+                f"rolloff corner sits over the reference", loc = ("f_high",)
+            )
 
 @dataclass(frozen = True, kw_only = True)
 class SilentNoiseConfig(NoiseConfig):
@@ -96,7 +127,7 @@ class WhiteNoiseConfig(NoiseConfig):
 
     def __post_init__(self):
         super().__post_init__()
-        ...  # density within NoiseRanges.DENSITY[channel] — see CHANNEL NOTE
+        # Density: SensorConfig._check_noise, by channel — see CHANNEL NOTE.
 
 
 @dataclass(frozen = True, kw_only = True)
@@ -119,7 +150,7 @@ class PinkNoiseConfig(NoiseConfig):
 
     def __post_init__(self):
         super().__post_init__()
-        ...  # ranges; then f_low < f_ref — see ORDERING NOTE
+        # Ranges and f_low < f_ref: NoiseConfig.__post_init__.
 
 
 @dataclass(frozen = True, kw_only = True)
@@ -141,7 +172,7 @@ class BrownNoiseConfig(NoiseConfig):
 
     def __post_init__(self):
         super().__post_init__()
-        ...  # ranges; then f_low < f_ref
+        # Ranges and f_low < f_ref: NoiseConfig.__post_init__.
 
 
 @dataclass(frozen = True, kw_only = True)
@@ -164,7 +195,7 @@ class BlueNoiseConfig(NoiseConfig):
 
     def __post_init__(self):
         super().__post_init__()
-        ...  # ranges; then f_ref < f_high
+        # Ranges and f_ref < f_high: NoiseConfig.__post_init__.
 
 
 @dataclass(frozen = True, kw_only = True)
@@ -181,7 +212,7 @@ class VioletNoiseConfig(NoiseConfig):
 
     def __post_init__(self):
         super().__post_init__()
-        ...  # ranges; then f_ref < f_high
+        # Ranges and f_ref < f_high: NoiseConfig.__post_init__.
 
 
 # ── CHANNEL NOTE ──────────────────────────────────────────────────────────────
