@@ -798,6 +798,22 @@ class Capabilities:
             "range_min_hard_iron": float(low),
             "range_max_hard_iron": float(high),
         }
+
+    @staticmethod
+    def field_lines() -> dict:
+        """
+        The field-lines query (v1.2.0): reach's range in m, the choices for
+        lines and sections, and a default for each. Read from FieldLineRanges.
+        """
+        from .constants import ranges
+
+        lines = ranges.FieldLineRanges
+        return {
+            "reach": {"range": list(lines.REACH), "default": lines.DEFAULT_REACH},
+            "lines": {"values": list(lines.LINES), "default": lines.DEFAULT_LINES},
+            "sections": {"values": list(lines.SECTIONS),
+                         "default": lines.DEFAULT_SECTIONS},
+        }
         
     
     @staticmethod
@@ -842,4 +858,5 @@ class Capabilities:
             "conventions": Capabilities.conventions(),
             "bounds": Capabilities.bounds(),
             "schema_versions": Capabilities.schema_versions(),
+            "field_lines": Capabilities.field_lines(),
         }

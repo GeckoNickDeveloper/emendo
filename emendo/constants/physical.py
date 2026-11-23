@@ -204,7 +204,31 @@ class Dipoles:                          # namespace, no instantiation
     A uniformly magnetised cylinder whose every dimension is authored (§5.10),
     so the model itself needs no constant. The pole spheres of v1.1.0, and
     their fixed 1 cm^3 volume, are gone with it.
+
+    FIELD-LINE TRACING (v1.2.0), for drawing only: the magnetometer reads the
+    summed field and never these. A dipole's SIZE is max(length, diameter).
+    [UNSOURCED] — all, chosen for a smooth drawing at modest cost.
+
+    LINE_STEP: the spacing of a line's points, as a fraction of the distance
+    to the nearest dipole's surface — fine near magnets, coarse far away,
+    which follows how fast the field's direction turns.
+    LINE_FLOOR: the smallest spacing, as a fraction of the nearest dipole's
+    size, so a line keeps moving through faces and walls instead of slowing
+    without end as it nears them.
+    LINE_POINTS: the most points per traced half of a line.
+    LINE_STAGE: lines are traced this many points at a time, and a line that
+    has ended is not traced further; a cost bound, not a drawing setting.
+    LINE_NULL: the field vanishes where |sum of B| falls below this fraction
+    of the sum of |B| from each dipole: a cancellation, not a weak field.
+    LINE_TOLERANCE: the integrator's relative tolerance; its absolute one is
+    this times the smallest enabled dipole's size. A drawing needs no more.
     """
+    LINE_STEP          = 0.05
+    LINE_FLOOR         = 0.05
+    LINE_POINTS        = 2_000
+    LINE_STAGE         = 200
+    LINE_NULL          = 1.0e-9
+    LINE_TOLERANCE     = 1.0e-6
 
 class Time:                             # namespace, no instantiation
     """

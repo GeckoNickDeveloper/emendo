@@ -93,6 +93,25 @@ class AnchorRanges:                     # namespace, no instantiation
     LONGITUDE          = (-180.0, 180.0)    # deg
     ALTITUDE           = (0.0, 50_000.0)    # m above WGS-84 ellipsoid
 
+class FieldLineRanges:                  # namespace, no instantiation
+    """
+    The field-lines query (v1.2.0): what studio may ask to be drawn.
+
+    REACH, m: a line stops once it is farther than this from the surface of
+    every enabled dipole. LINES are the seeds per section, SECTIONS the
+    concentric circles they sit on, on each dipole's central disc:
+    choices, not ranges.
+
+    [UNSOURCED] — REACH and the defaults. 1 cm is the finest drawing worth
+    asking for, and 100 m is far past any useful one for magnets of up to
+    10 m.
+    """
+    REACH              = (0.01, 100.0)      # m, from the surface
+    LINES              = (4, 6, 8, 12)      # per section
+    SECTIONS           = (1, 2, 3)          # concentric circles
+    DEFAULT_REACH      = 1.0
+    DEFAULT_LINES      = 8
+    DEFAULT_SECTIONS   = 2
 
 class TimelineRanges:                   # namespace, no instantiation
     """

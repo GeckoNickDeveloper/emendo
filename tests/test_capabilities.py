@@ -690,7 +690,7 @@ def test_describe_all_covers_the_public_surface():
     reported = Capabilities.describe_all()
     assert set(reported) == {
         "noises", "generators", "types", "conventions", "schema_versions",
-        "bounds",
+        "bounds", "field_lines",
     }
     assert set(reported["types"]) == set(DESCRIBED)
 
@@ -706,6 +706,20 @@ def test_bounds_are_read_from_the_constants():
         "range_max_hard_iron": ranges.TimelineRanges.HARD_IRON[1],
     }
 
+def test_field_lines_are_read_from_the_constants():
+    lines = ranges.FieldLineRanges
+    assert Capabilities.field_lines() == {
+        "reach": {"range": list(lines.REACH), "default": lines.DEFAULT_REACH},
+        "lines": {"values": list(lines.LINES), "default": lines.DEFAULT_LINES},
+        "sections": {"values": list(lines.SECTIONS),
+                     "default": lines.DEFAULT_SECTIONS},
+    }
+
+def test_each_field_lines_default_is_allowed():
+    lines = ranges.FieldLineRanges
+    assert lines.REACH[0] <= lines.DEFAULT_REACH <= lines.REACH[1]
+    assert lines.DEFAULT_LINES in lines.LINES
+    assert lines.DEFAULT_SECTIONS in lines.SECTIONS
 
 def test_bounds_follow_a_changed_constant(monkeypatch):
     monkeypatch.setattr(ranges.DipoleRanges, "MAX_COUNT", 7)

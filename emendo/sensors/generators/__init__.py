@@ -34,6 +34,8 @@ from ._magnetic_generator import MagneticGenerator
 from ._generator_registry import GeneratorRegistry
 ## Facade
 from ._generator import Generator
+## Drawing
+from ._field_lines import FieldLine, trace_field_lines
 
 # Export
 __all__ = [
@@ -57,4 +59,8 @@ __all__ = [
 
     ## Facade
     'Generator',
+    
+    ## Drawing
+    'FieldLine',
+    'trace_field_lines',
 ]

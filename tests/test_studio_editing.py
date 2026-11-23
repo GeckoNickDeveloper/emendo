@@ -792,3 +792,57 @@ def test_the_field_needs_an_active_scenario(tmp_path):
 
 def test_the_field_takes_no_query(client):
     assert client.get("/api/scenario/active/field?render=fast").status_code == 400
+    
+
+# ─── Field lines (v1.2.0) ──────────────────────────────────────────────────────
+
+LINES = "/api/scenario/active/field/lines"
+QUERY = "?reach=1&lines=4&sections=1"
+
+
+def test_field_lines_follow_the_stored_dipoles(client):
+    assert client.get(LINES + QUERY).get_json() == {"lines": []}
+    client.put("/api/scenario/active/dipoles", json = {"dipoles": [MAGNET]})
+    lines = client.get(LINES + QUERY).get_json()["lines"]
+    assert len(lines) == 4
+    for line in lines:
+        assert set(line) == {"dipole", "ends", "points", "strength"}
+        assert line["dipole"] == 0
+        assert line["ends"] == ["dipole", "dipole"]
+        assert len(line["points"]) == len(line["strength"]) > 2
+        assert all(len(point) == 3 for point in line["points"])
+
+
+def test_disabled_dipoles_draw_no_lines(client):
+    client.put("/api/scenario/active/dipoles",
+               json = {"dipoles": [dict(MAGNET, enabled = False)]})
+    assert client.get(LINES + QUERY).get_json() == {"lines": []}
+
+
+def test_field_lines_change_nothing(client):
+    client.put("/api/scenario/active/dipoles", json = {"dipoles": [MAGNET]})
+    before = client.get("/api/scenario/active").get_json()
+    client.get(LINES + QUERY)
+    assert client.get("/api/scenario/active").get_json() == before
+
+
+@pytest.mark.parametrize("query", [
+    "",                                           # all three are required
+    "?reach=1&lines=4",
+    "?reach=0.001&lines=4&sections=1",            # reach below its range
+    "?reach=101&lines=4&sections=1",
+    "?reach=1&lines=5&sections=1",                # not one of the choices
+    "?reach=1&lines=4&sections=4",
+    "?reach=1&lines=4&sections=1&render=fast",    # an unknown key
+])
+def test_a_malformed_field_lines_query_is_400(client, query):
+    response = client.get(LINES + query)
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "malformed_request"
+
+
+def test_field_lines_need_an_active_scenario(tmp_path):
+    empty = create_app(workspace = tmp_path / "empty").test_client()
+    response = empty.get(LINES + QUERY)
+    assert response.status_code == 409
+    assert response.get_json()["error"] == "no_document"

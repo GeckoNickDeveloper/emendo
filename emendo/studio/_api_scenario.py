@@ -10,6 +10,7 @@ The scenario's own endpoints (api v2 §6).
     PUT  /api/scenario/active/metadata               -> {metadata, unsaved}
     GET  /api/scenario/active/trajectory   ?render   -> {trajectory}
     GET  /api/scenario/active/field                  -> {field}
+    GET  /api/scenario/active/field/lines  ?reach&lines&sections -> {lines}
     GET  /api/scenario/active/report       ?render   -> Report
 
 ONE ENDPOINT PER KIND OF CHANGE. A drag frame sends one timeline edit and gets
@@ -41,6 +42,7 @@ the inverse of emendo's convention; the direction is in the key's name.
 # Imports
 from flask import Flask, jsonify, request
 
+from ..sensors.generators import trace_field_lines
 from . import _api as api
 from . import _dto as dto
 from ._errors import ErrorCode
@@ -58,6 +60,7 @@ def register(app: Flask) -> None:
     api.route(app, "/api/scenario/active/limits", _limits, "PUT")
     api.route(app, "/api/scenario/active/location", _location, "PUT")
     api.route(app, "/api/scenario/active/field", _field, "GET")
+    api.route(app, "/api/scenario/active/field/lines", _field_lines, "GET")
     api.route(app, "/api/scenario/active/dipoles", _dipoles, "PUT")
     api.route(app, "/api/scenario/active/metadata", _metadata, "PUT")
     api.route(app, "/api/scenario/active/trajectory", _trajectory)
@@ -218,6 +221,28 @@ def _field():
     a client that shows them without editing the location. Changes nothing."""
     api.no_query()
     return jsonify(field = _active_field())
+
+
+def _field_lines():
+    """
+    The enabled dipoles' field lines, for drawing (v1.2.0). Read-only: no hash
+    change, not queued. Uses the active document as stored, so the lines
+    follow PUT dipoles. Traced outside the lock: the stored scenario is
+    immutable, and a trace can take a second or more.
+    """
+    query = dto.FieldLines.model_validate(request.args.to_dict())
+    store = api.store()
+    with store.lock:
+        slot = store.slot(SCENARIO)
+        api.require_active(slot)
+        dipoles = slot.document.config.authored.dipoles
+    traced = trace_field_lines(dipoles, reach = query.reach,
+                               lines = query.lines, sections = query.sections)
+    return jsonify(lines = [{"dipole": line.dipole,
+                             "ends": list(line.ends),
+                             "points": line.points.tolist(),
+                             "strength": line.strength.tolist()}
+                            for line in traced])
 
 def _dipoles():
     """The world's magnetic disturbances. Like the location, they change only

@@ -18,7 +18,8 @@ for emendo's.
 # Imports
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from ..constants import ranges
 
 from ._files import NAME_PATTERN
 from ._solve import MAX_FREQUENCY, MAX_SAMPLES, MIN_FREQUENCY
@@ -194,6 +195,32 @@ class Drawing(Render):
                 and not self.t_from < self.t_to:
             raise ValueError("t_from must be before t_to")
         return self
+
+class FieldLines(_Body):
+    """
+    ?reach=&lines=&sections= (v1.2.0): all three required. Their bounds are
+    emendo's (FieldLineRanges), checked here as the query's structure, so an
+    out-of-range value is a 400 like any malformed query.
+    """
+    reach: float = Field(ge = ranges.FieldLineRanges.REACH[0],
+                         le = ranges.FieldLineRanges.REACH[1])
+    lines: int
+    sections: int
+
+    @field_validator("lines")
+    @classmethod
+    def _lines(cls, value: int) -> int:
+        if value not in ranges.FieldLineRanges.LINES:
+            raise ValueError(f"must be one of {list(ranges.FieldLineRanges.LINES)}")
+        return value
+
+    @field_validator("sections")
+    @classmethod
+    def _sections(cls, value: int) -> int:
+        if value not in ranges.FieldLineRanges.SECTIONS:
+            raise ValueError(
+                f"must be one of {list(ranges.FieldLineRanges.SECTIONS)}")
+        return value
 
 
 
