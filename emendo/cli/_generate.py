@@ -44,6 +44,14 @@ def command(scenario: Scenario, profile: Profile, out: Path, seed: int) -> Path:
     arrays["flags"] = flags
     arrays.update(_output.measurement_arrays(measurement))
 
+    # The gyroscope's true bias, as truth (§11.8): what a filter's bias() is
+    # scored against. On the reference grid, where the device adds it, before
+    # the anti-alias filter; only when the profile declares one, so a run
+    # without a bias is file for file what it was.
+    bias = profile.config.gyroscope.bias_at(sample.t)
+    if bias is not None:
+        arrays["gyro_bias_ref"] = np.ascontiguousarray(bias)
+
     return _output.write(
         out,
         arrays,

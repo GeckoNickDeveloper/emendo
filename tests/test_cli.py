@@ -399,7 +399,70 @@ def test_without_hard_iron_the_artifact_has_no_hard_iron_array(files):
     arrays, _ = _output.read(_generate(files))
     assert "hard_iron" not in arrays
 
+# ─── Gyroscope bias: the profile's drift, published as truth (§11.8) ─────────
 
+BIAS = [0.01, -0.01, 0.005]                 # rad/s
+DRIFT = [1.0e-3, -1.0e-3, -5.0e-4]           # rad/s per s; x and y reach
+LIMIT = 0.012                               # rad/s, per axis: ±LIMIT at t = 2 s
+
+
+def _biased_profile(files, name, **gyroscope):
+    profile = _templates.profile()
+    profile["config"]["sampling"]["aliasing"] = True
+    profile["config"]["gyroscope"]["noise"] = {"kind": "silent"}
+    profile["config"]["gyroscope"].update(gyroscope)
+    path = files["dir"] / f"{name}_p.json"
+    path.write_text(json.dumps(profile), encoding = "utf-8")
+    return str(path)
+
+
+def _biased_run(files, name = "biased", **gyroscope):
+    profile = _biased_profile(files, name, **gyroscope)
+    assert main(["generate", "-S", files["S"], "-I", profile,
+                 "--out", str(files["dir"] / name)]) == 0
+    arrays, _ = _output.read(files["dir"] / f"{name}.zip")
+    return arrays
+
+
+def test_a_drifting_bias_is_published_on_the_reference_grid(files):
+    """bias + drift * t, clamped per axis at the limit: computed here from the
+    profile's numbers, not from GyroscopeConfig."""
+    arrays = _biased_run(files, bias = BIAS, bias_drift = DRIFT, bias_limit = LIMIT)
+    t = arrays["t_reference"]
+    expected = np.clip(np.asarray(BIAS) + np.outer(t, DRIFT), -LIMIT, LIMIT)
+    assert arrays["gyro_bias_ref"].shape == (t.size, 3)
+    np.testing.assert_allclose(arrays["gyro_bias_ref"], expected, rtol = 0,
+                               atol = 1e-15)
+
+
+def test_a_constant_bias_is_published_on_every_sample(files):
+    arrays = _biased_run(files, bias = BIAS)
+    np.testing.assert_array_equal(
+        arrays["gyro_bias_ref"],
+        np.tile(BIAS, (arrays["t_reference"].size, 1)))
+
+
+def test_the_gyroscope_reads_the_rate_plus_the_published_bias(files):
+    """A silent, unfiltered gyroscope on the reference grid reads exactly
+    ω + b(t): the published bias is the one the device added."""
+    arrays = _biased_run(files, bias = BIAS, bias_drift = DRIFT, bias_limit = LIMIT)
+    np.testing.assert_allclose(arrays["gyroscope"],
+                               arrays["ideal_angular_rate"] + arrays["gyro_bias_ref"],
+                               rtol = 0, atol = 1e-15)
+
+
+def test_without_a_bias_the_artifact_has_no_bias_array(files):
+    arrays, _ = _output.read(_generate(files))
+    assert "gyro_bias_ref" not in arrays
+
+
+def test_truth_never_publishes_the_bias(files):
+    """A device property: truth reads the profile for its sampling only."""
+    profile = _biased_profile(files, "truth_bias", bias = BIAS)
+    assert main(["truth", "-S", files["S"], "-I", profile,
+                 "--out", str(files["dir"] / "truth_bias")]) == 0
+    arrays, _ = _output.read(files["dir"] / "truth_bias.zip")
+    assert "gyro_bias_ref" not in arrays
 
 # ─── Dipoles: the disturbed field, and its share published as truth ──────────
 
