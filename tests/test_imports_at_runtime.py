@@ -68,3 +68,49 @@ def test_import_isolation(module: str, forbidden: list[str]):
         f"§1.3 — importing {module} loaded: {out}\n"
         "The two halves must stay independently usable."
     )
+
+
+# ─── The root: everything reachable, nothing heavy loaded (v1.3.0) ────────────
+
+ROOT_SUBPACKAGES = ["utils", "metrics", "sensors", "ahrs", "scenarios",
+                    "profiles", "capabilities", "bench"]
+
+
+def test_the_inert_members_are_there_at_once():
+    import emendo
+    assert emendo.__dict__["errors"] is importlib.import_module("emendo.errors")
+    assert emendo.__dict__["constants"] is importlib.import_module("emendo.constants")
+    with pytest.raises(emendo.errors.EmendoError):
+        raise emendo.errors.EmendoError()
+
+
+@pytest.mark.parametrize("name", ROOT_SUBPACKAGES)
+def test_every_subpackage_is_reachable_from_the_root(name: str):
+    import emendo
+    assert getattr(emendo, name) is importlib.import_module(f"emendo.{name}")
+    assert name in dir(emendo) and name in emendo.__all__
+
+
+def test_all_is_everything_the_root_offers():
+    import emendo
+    assert sorted(emendo.__all__) == sorted(
+        ["__version__", "constants", "errors",
+         *emendo._SUBPACKAGES, *emendo._BENCH])
+    assert list(emendo._SUBPACKAGES) == ROOT_SUBPACKAGES
+
+
+def test_the_version_is_the_installed_one():
+    import importlib.metadata
+    import emendo
+    assert emendo.__version__ == importlib.metadata.version("emendo")
+
+
+def test_touching_one_subpackage_loads_only_it():
+    """emendo.metrics through the root costs what `import emendo.metrics`
+    costs: the generation half stays unloaded."""
+    code = ("import sys, emendo; emendo.metrics.attitude_error; "
+            "print(','.join(m for m in ('emendo.sensors', 'emendo.bench', "
+            "'pygeomag') if m in sys.modules))")
+    out = subprocess.run([sys.executable, "-c", code], capture_output = True,
+                         text = True, check = True).stdout.strip()
+    assert not out, f"emendo.metrics loaded: {out}"
