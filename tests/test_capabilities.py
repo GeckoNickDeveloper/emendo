@@ -638,7 +638,9 @@ def test_nothing_internal_imports_capabilities():
 
     cli/ and studio/ are exempt: both are FRONTENDS whose job is serving the
     surface outward, and the studio server's whole purpose is exposing it over
-    HTTP. A frontend sits outside the graph.
+    HTTP. A frontend sits outside the graph. bench/ is exempt too (v1.3.0): it
+    sits on top of the graph and nothing imports it, and the run metadata it
+    writes records the conventions and library versions (§4.8, §13.5).
 
     Checked on the import graph, not the source text, because a docstring
     legitimately names the module.
@@ -649,7 +651,7 @@ def test_nothing_internal_imports_capabilities():
     for path in root.rglob("*.py"):
         if path.name == "capabilities.py":
             continue
-        if {"cli", "studio"} & set(path.parts):
+        if {"cli", "studio", "bench"} & set(path.parts):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):

@@ -135,7 +135,7 @@ class GroundTruth:
         The local magnetic field at the anchor: (3,) ENU, microtesla.
 
         What an estimator is told about the field before it sees a sample
-        (ConfiguredEstimator's `magnetic_ref`). Published in output metadata
+        (Environment.magnetic_reference, §12). Published in output metadata
         (§4.8) so `evaluate` can configure its filters without importing
         sensors/ (§1.3): the field is a property of WHERE the scenario is, the
         run artifact is the only thing the evaluating half receives, and the

@@ -9,8 +9,8 @@ WHY A SEPARATE MODULE, not class attributes on Generator. GeneratorConfig.
 __post_init__ must validate its selectors, which means importing whatever holds
 the maps; Generator's constructor takes a GeneratorConfig. Maps on Generator
 would therefore be a genuine import cycle. Extracting them matches what
-NoiseRegistry and EstimatorRegistry already do, and it leaves Generator as a
-true facade rather than a facade that also happens to own the lookup tables.
+NoiseRegistry already does, and it leaves Generator as a true facade rather
+than a facade that also happens to own the lookup tables.
 
 Dependency order is then acyclic:
     _authored_data  ->  _generator_config  ->  _generator_registry  ->  ABCs

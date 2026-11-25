@@ -30,7 +30,7 @@ assert PACKAGE_ROOT.is_dir(), f"package not found at {PACKAGE_ROOT}"
 
 EVERYTHING = {
     "constants", "errors", "utils", "metrics", "sensors", "ahrs",
-    "scenarios", "profiles", "capabilities", "cli", "studio"
+    "scenarios", "profiles", "capabilities", "bench", "cli", "studio"
 }
 
 ALLOWED: dict[str, set[str]] = {
@@ -44,16 +44,21 @@ ALLOWED: dict[str, set[str]] = {
     "profiles":     {"constants", "errors", "utils", "sensors"},
     "capabilities": {"constants", "errors", "sensors", "ahrs",
                      "scenarios", "profiles"},
+    # v1.3.0 — §9's assembly helper composes the library, never a frontend.
+    "bench":        EVERYTHING - {"cli", "studio"},
     "cli":          EVERYTHING,
     "studio":       {"constants", "errors", "sensors",
                      "scenarios", "profiles", "capabilities"},
 }
 
 # §2.1 — three rules that do not fit the table.
-NOBODY_IMPORTS = {"cli"}                    # it is a frontend, not a layer
+NOBODY_IMPORTS = {"cli", "bench"}           # a frontend and the top of the stack
 INTERNAL_MUST_NOT_IMPORT = {"capabilities"} # reflection surface, frontends only
 
-FRONTENDS = {"cli", "studio"}               # may read the reflection surface
+FRONTENDS = {"cli", "studio"}
+# May read the reflection surface: the frontends, and bench, whose run metadata
+# records the conventions and library versions (§4.8, §13.5) (v1.3.0).
+CAPABILITIES_READERS = FRONTENDS | {"bench"}
 STUDIO_IMPORTERS = {"cli"}                  # `emendo studio` launches it; nothing else
 
 
@@ -235,16 +240,22 @@ def test_sensors_and_ahrs_never_see_each_other():
     assert not bad, "§1.3 violated:\n  " + "\n  ".join(map(repr, bad))
 
 
-def test_nothing_imports_cli():
+def test_nothing_imports_cli_or_bench():
+    """
+    cli is a frontend; bench sits on top of the library (v1.3.0). Each may
+    import itself, never the other: the root reaches bench lazily, by name,
+    through importlib, which is not an import edge.
+    """
     bad = [e for e in EDGES
-           if _top(e.dst) in NOBODY_IMPORTS and _top(e.src) not in NOBODY_IMPORTS]
-    assert not bad, "§2.1 — nothing imports cli:\n  " + "\n  ".join(map(repr, bad))
+           if _top(e.dst) in NOBODY_IMPORTS and _top(e.src) != _top(e.dst)]
+    assert not bad, "§2.1 — nothing imports cli or bench:\n  " + \
+        "\n  ".join(map(repr, bad))
 
 
 def test_nothing_internal_imports_capabilities():
     bad = [e for e in EDGES
            if _top(e.dst) in INTERNAL_MUST_NOT_IMPORT
-           and _top(e.src) not in INTERNAL_MUST_NOT_IMPORT | FRONTENDS]
+           and _top(e.src) not in INTERNAL_MUST_NOT_IMPORT | CAPABILITIES_READERS]
     assert not bad, "§2.1 — capabilities is a frontend surface:\n  " + \
         "\n  ".join(map(repr, bad))
 
@@ -412,7 +423,7 @@ def test_top_level_init_is_not_eager():
     pygeomag, which §2.3, §11.5 and §12.1 all promise they do not.
     """
     heavy = {"sensors", "scenarios", "profiles", "capabilities", "cli",
-             "ahrs", "metrics", "utils", "studio"}
+             "ahrs", "metrics", "utils", "studio", "bench"}
     eager = [e for e in EDGES
              if e.src == "emendo" and _top(e.dst) in heavy]
     assert not eager, (

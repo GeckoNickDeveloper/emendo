@@ -2,15 +2,15 @@
 `emendo studio` — the launcher (studio §3.4).
 
 A LAUNCHER AND NOTHING ELSE. The server is emendo/studio/; this module owns the
-arguments and turns the server's start-up failures into sentences. It is not a
-composition like the other four commands: it runs no step of §9.
+arguments and turns the server's start-up failures into sentences. It runs no
+step of §9.
 
 DEFAULT_PORT LIVES HERE, not in the server: it is argument policy, not a
 property of the server's design.
 
 THE FRAMEWORK IS NEVER IMPORTED HERE. cli/_main.py imports this module at
-load time with every other command, and emendo.studio exports only thin
-functions (see its docstring), so `emendo truth` never needs Flask.
+load time, and emendo.studio exports only thin functions (see its docstring),
+so `emendo --help` never needs Flask.
 
 THREE START-UP FAILURES, all exit status 2, matching main()'s convention for
 errors that stop a command before it runs: the `studio` extra missing, the port

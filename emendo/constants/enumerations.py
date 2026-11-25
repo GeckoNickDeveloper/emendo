@@ -5,10 +5,10 @@ WHAT BELONGS HERE — a fixed set of permitted strings with NO registry behind
 it. If a name is resolved by something that instantiates a class, it does not
 belong here: §5.3 requires that names validate against the registry that
 resolves them, never against a parallel list. That excludes noise kinds
-(NoiseRegistry), generator selectors (Generator's three maps), estimator names
-(EstimatorRegistry), and spline orders — the last because supported orders are
-a property of each KinematicGenerator subclass, not a global set, so a cubic
-and a quintic generator do not share one list.
+(NoiseRegistry), generator selectors (Generator's three maps) and spline orders
+— the last because supported orders are a property of each KinematicGenerator
+subclass, not a global set, so a cubic and a quintic generator do not share one
+list.
 
 The test: if adding a new value would require writing a class, it is a registry.
 If it would require only editing this file, it is an enumeration.
@@ -86,10 +86,41 @@ class Missing:                          # namespace, no instantiation
 
     The run is scored on the FASTEST sensor's grid. "repeat" hands every
     estimator the last sample of a slower channel; "skip" hands it None, and an
-    estimator whose source cannot do without that channel is REFUSED, not
-    scored (Estimator.SKIPPABLE).
+    estimator that cannot do without that channel is REFUSED, not scored
+    (BaseEstimator.SKIPPABLE).
     """
     MODES = (
         "repeat",               # the last sample of a slower channel, again
-        "skip",                 # None; refused where the source has no such path
+        "skip",                 # None; refused outside the filter's SKIPPABLE
+    )
+
+class CovarianceFrames:                 # namespace, no instantiation
+    """
+    BaseEstimator.COVARIANCE_FRAME (§12). INTERNAL: declared by a filter's
+    code, never authored.
+
+    The frame a filter's covariance() is expressed in. NEES is computed in the
+    world frame (§11.1's error rotation is world -> world), so a "body"
+    covariance is rotated into it by the harness with the filter's own
+    estimate; the filter is never asked to convert.
+    """
+    FRAMES = (
+        "world",                # default: already the frame NEES uses
+        "body",                 # rotated to world by the harness
+    )
+
+
+class Disturbances:                     # namespace, no instantiation
+    """
+    The disturbance windows a report counts (§11.7). INTERNAL: chosen by the
+    library, recorded in the report and the series archive, never authored.
+
+    Each is read from the run's truth: the dipoles' share of the field, the
+    hard-iron offset, and the kinematic acceleration. In this order in every
+    report, so two reports line up without inspecting keys.
+    """
+    KINDS = (
+        "dipole",               # |dipole_magnetic_field| above a threshold
+        "hard_iron",            # the offset differs from its value at sample 0
+        "dynamic",              # |acc_kinematic_body| above a threshold
     )

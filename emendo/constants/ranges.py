@@ -282,13 +282,14 @@ class MetricRanges:                     # namespace, no instantiation
     citing these values. That makes them the most citation-sensitive constants
     in the project.
 
-    [UNSOURCED] — all three. A 1 degree threshold and a 1 second hold window
-    are conventional in the AHRS literature in the loose sense that comparable
-    figures appear widely, but there is no standard to point at, and the
-    private-dataset problem this library exists to fix is exactly why no
+    [UNSOURCED] — all but the NEES bounds. A 1 degree threshold and a 1 second
+    hold window are conventional in the AHRS literature in the loose sense that
+    comparable figures appear widely, but there is no standard to point at, and
+    the private-dataset problem this library exists to fix is exactly why no
     consensus exists. Before publication these need either a defensible
     argument or a survey of what comparable papers use — and if the survey
-    finds no agreement, that finding is itself a result worth stating.
+    finds no agreement, that finding is itself a result worth stating. The
+    same holds for v1.3.0's three thresholds (dynamic, dipole, gimbal).
     """
     CONVERGENCE_THRESHOLD = 0.017453292519943295   # rad, exactly 1.0 deg
     CONVERGENCE_WINDOW    = 1.0                    # s, error must stay below
@@ -300,6 +301,25 @@ class MetricRanges:                     # namespace, no instantiation
     # window — not the first t where it dips below. A filter that touches 0.9 deg
     # and diverges has not converged. Reporting the dip is the common error in
     # the literature this library exists to make comparable.
+
+    # v1.3.0 (§11.6, §11.7). Defaults of evaluate's keyword arguments: what
+    # counts as disturbed depends on the study, so the caller may change them
+    # and the report records the values used.
+    DYNAMIC_THRESHOLD     = 1.0                    # m/s², |acc_kinematic_body|
+                                                   #   above which a sample is
+                                                   #   dynamic
+    DIPOLE_THRESHOLD      = 1.0                    # µT, |dipole field| above
+                                                   #   which a sample is disturbed
+    GIMBAL_LIMIT          = 1.4835298641951802     # rad, exactly 85.0 deg: |pitch|
+                                                   #   beyond which roll and yaw
+                                                   #   are left out
+
+    # §11.8. Two-sided 95 % chi-square bounds for 3 degrees of freedom: a
+    # consistent filter's NEES falls inside them 95 % of the time. Statistics,
+    # not a choice, and therefore sourced:
+    #     scipy.stats.chi2.ppf((0.025, 0.975), NEES_DOF)
+    NEES_DOF              = 3                      # an attitude's degrees of freedom
+    NEES_BOUNDS           = (0.21579528262389785, 9.348403604496148)
 
 
 class Epsilons:                         # namespace, no instantiation

@@ -82,6 +82,12 @@ class Schema:                           # namespace, no instantiation
     OUTPUT_CURRENT              = 1
     OUTPUT_MINIMUM_SUPPORTED    = 1
 
+    # The evaluation report — bench.Result.save (v1.3.0). The v1.2.0 report
+    # carried no version; this one starts at 2. Written, never read back by
+    # emendo, so it has no minimum and no SchemaKeys entry: studio never sees
+    # a report.
+    REPORT_CURRENT              = 2
+
     # §4.5 — the file key and the dataclass field are both `schema_version`.
     # The name matches in both places so a serializer never translates it, and
     # a grep for the key finds every site that touches it.

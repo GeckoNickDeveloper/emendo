@@ -55,6 +55,21 @@ def located(*parts):
             error.loc = (*parts, *error.loc)
         raise
 
+class ConstraintViolationError(EmendoError):
+    """
+    A scenario declared `enforce: "reject"` and its trajectory left its own
+    limits (§6.9), so nothing may be generated or scored from it (v1.3.0).
+
+    NOT a ConfigurationError: the scenario is well formed, and studio can still
+    open and edit it. What it describes is something its author ruled out.
+
+    Carries the constraint report (ConstraintReport.to_dict()), whose exact
+    peaks and spans say by how much each limit was exceeded.
+    """
+
+    def __init__(self, message: str, *, report: dict):
+        super().__init__(message)
+        self.report = report
 
 class InsufficientKeyframesError(ConfigurationError):
     """

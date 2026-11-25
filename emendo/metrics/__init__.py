@@ -23,6 +23,18 @@ from ._attitude import (
     steady_state_error,
     dynamic_error
 )
+## Euler (§11.6)
+from ._euler import euler_error, gimbal_mask
+## Disturbances (§11.7)
+from ._disturbances import (
+    dipole_mask,
+    hard_iron_mask,
+    dynamic_mask,
+    disturbance_windows,
+    recovery_time
+)
+## Optional: bias and consistency (§11.8)
+from ._consistency import bias_error, nees, summarize_nees
 ## Reductions
 from ._reductions import (
     ORDER,
@@ -44,6 +56,21 @@ __all__ = [
     'convergence_time',
     'steady_state_error',
     'dynamic_error',
+    ## Euler
+    'euler_error',
+    'gimbal_mask',
+
+    ## Disturbances
+    'dipole_mask',
+    'hard_iron_mask',
+    'dynamic_mask',
+    'disturbance_windows',
+    'recovery_time',
+
+    ## Optional
+    'bias_error',
+    'nees',
+    'summarize_nees',
 
     ## Reductions
     'rms',

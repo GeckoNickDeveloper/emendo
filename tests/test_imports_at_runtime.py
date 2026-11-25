@@ -29,6 +29,7 @@ SUBPACKAGES = [
     "emendo.scenarios",
     "emendo.profiles",
     "emendo.capabilities",
+    "emendo.bench",
     "emendo.cli",
     "emendo.studio",
 ]
@@ -43,6 +44,8 @@ def test_imports(name: str):
 # Run in a subprocess: once a module is in sys.modules, the question
 # "did importing X load Y" is unanswerable in-process.
 ISOLATION = [
+    # v1.3.0 — the root reaches bench by name, on first use only.
+    ("emendo",         ["emendo.bench", "emendo.sensors", "numpy"]),
     ("emendo.metrics", ["pygeomag", "emendo.sensors", "emendo.ahrs"]),
     ("emendo.ahrs",    ["scipy", "pygeomag", "emendo.sensors"]),
     ("emendo.constants", ["numpy", "scipy", "pygeomag"]),
