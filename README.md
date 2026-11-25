@@ -408,7 +408,7 @@ are greppable.
   simulating runs, writing and scoring filters, and reading the results.
 - **The module docstrings:** the reference. Each says not only what the code
   does but why it was chosen.
-- **[emendo studio manual](STUDIO_MANUAL_URL):** the authoring frontend.
+- **[emendo studio manual](https://github.com/GeckoNickDeveloper/emendo-studio/blob/main/user_manual.md):** the authoring frontend.
 
 ---
 
