@@ -488,7 +488,273 @@ def test_p95_sits_between_median_and_max():
     values = np.arange(1000.0)
     assert metrics.median(values) < metrics.p95(values) < metrics.maximum(values)
 
+# ═══ §11.6 — Euler errors and the gimbal guard ═════════════════════════════════
 
+def attitudes(*roll_pitch_yaw_degrees) -> np.ndarray:
+    """
+    (N,4) world -> body quaternions from AUTHORED (roll, pitch, yaw) triples:
+    the convention a scenario uses and a run's quat_ref carries.
+    """
+    rpy = np.atleast_2d(np.asarray(roll_pitch_yaw_degrees, dtype=float))
+    return Rotation.from_euler("ZYX", rpy[:, ::-1], degrees=True).inv().as_quat(
+        scalar_first=True)
+
+
+def test_euler_error_reads_back_the_authored_angles():
+    """Against a level, north-of-east-zero reference, the error IS the attitude,
+    in (roll, pitch, yaw) order: the quaternion's direction is handled."""
+    error = metrics.euler_error(attitudes((10.0, 20.0, 30.0)), attitudes((0, 0, 0)))
+    np.testing.assert_allclose(np.degrees(error), [[10.0, 20.0, 30.0]], atol=1e-9)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_euler_error_agrees_with_tilt_and_heading_for_small_errors(axis):
+    """A small roll or pitch error is tilt and no heading; a small yaw error is
+    heading and no tilt — the geometric split and the Euler one agree where
+    both are well defined."""
+    reference = (0.0, 0.0, 40.0)
+    estimate = list(reference)
+    estimate[axis] += 0.5
+    q_est, q_ref = attitudes(estimate), attitudes(reference)
+
+    euler = np.degrees(metrics.euler_error(q_est, q_ref))[0]
+    tilt = np.degrees(metrics.tilt_error(q_est, q_ref))[0]
+    heading = np.degrees(metrics.heading_error(q_est, q_ref))[0]
+
+    expected = np.zeros(3)
+    expected[axis] = 0.5
+    np.testing.assert_allclose(euler, expected, atol=1e-9)
+    if axis == 2:
+        assert tilt == pytest.approx(0.0, abs=1e-9)
+        assert heading == pytest.approx(0.5, rel=1e-9)
+    else:
+        assert tilt == pytest.approx(0.5, rel=1e-6)
+        assert heading == pytest.approx(0.0, abs=1e-6)
+
+
+def test_euler_error_wraps_across_the_half_turn():
+    error = metrics.euler_error(attitudes((0, 0, -179.0)), attitudes((0, 0, 179.0)))
+    np.testing.assert_allclose(np.degrees(error), [[0.0, 0.0, 2.0]], atol=1e-9)
+
+
+def test_euler_error_stays_in_minus_pi_to_pi():
+    rng = np.random.default_rng(3)
+    q_est = Rotation.random(500, random_state=rng).as_quat(scalar_first=True)
+    q_ref = Rotation.random(500, random_state=rng).as_quat(scalar_first=True)
+    error = metrics.euler_error(q_est, q_ref)
+    assert error.shape == (500, 3)
+    assert np.all(error > -np.pi) and np.all(error <= np.pi)
+
+
+def test_euler_error_is_sign_invariant():
+    q_est = attitudes((10.0, -20.0, 130.0), (3.0, 4.0, -60.0))
+    q_ref = attitudes((11.0, -19.0, 128.0), (2.0, 5.0, -59.0))
+    np.testing.assert_allclose(metrics.euler_error(-q_est, q_ref),
+                               metrics.euler_error(q_est, q_ref), atol=1e-12)
+
+
+def test_gimbal_limit_defaults_to_85_degrees():
+    assert ranges.MetricRanges.GIMBAL_LIMIT == np.deg2rad(85.0)
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_gimbal_mask_at_its_limit_on_both_sides(sign):
+    """Just inside the limit is kept, just outside is masked, nose up or down."""
+    limit = np.degrees(ranges.MetricRanges.GIMBAL_LIMIT)
+    nudge = np.degrees(1e-6)
+    pitches = sign * np.array([limit - nudge, limit + nudge, 90.0, 0.0])
+    q_ref = attitudes(*[(15.0, pitch, -70.0) for pitch in pitches])
+    assert metrics.gimbal_mask(q_ref).tolist() == [False, True, True, False]
+
+
+def test_gimbal_mask_takes_a_limit():
+    q_ref = attitudes((0.0, 50.0, 0.0), (0.0, 40.0, 0.0))
+    assert metrics.gimbal_mask(q_ref, np.deg2rad(45.0)).tolist() == [True, False]
+
+
+@pytest.mark.parametrize("limit", [0.0, -0.1, np.pi / 2, 2.0])
+def test_gimbal_mask_refuses_a_limit_outside_zero_to_ninety(limit):
+    with pytest.raises(ValueError, match="limit"):
+        metrics.gimbal_mask(attitudes((0, 0, 0)), limit)
+
+
+# ═══ §11.7 — disturbances and recovery ═════════════════════════════════════════
+
+T10 = np.arange(10.0)
+
+
+@pytest.mark.parametrize("mask, windows", [
+    ([0, 0, 0, 0, 0, 0, 0, 0, 0, 0], []),
+    ([1, 1, 0, 0, 0, 0, 0, 0, 0, 0], [[0, 2]]),                 # from the start
+    ([0, 0, 0, 0, 1, 0, 0, 0, 0, 0], [[4, 5]]),                 # one sample
+    ([0, 0, 0, 0, 0, 0, 0, 0, 1, 1], [[8, 9]]),                 # to the end
+    ([1, 0, 1, 1, 0, 0, 1, 0, 0, 1], [[0, 1], [2, 4], [6, 7], [9, 9]]),
+    ([1, 1, 1, 1, 1, 1, 1, 1, 1, 1], [[0, 9]]),
+])
+def test_disturbance_windows_are_the_runs_of_the_mask(mask, windows):
+    found = metrics.disturbance_windows(np.array(mask, dtype=bool), T10)
+    assert found.shape == (len(windows), 2)
+    np.testing.assert_array_equal(found, np.array(windows, dtype=float).reshape(-1, 2))
+
+
+def test_each_disturbed_sample_owns_one_interval():
+    """Away from the record's end, the durations add up to the time spent
+    disturbed: the count of disturbed samples times the interval."""
+    t = np.linspace(0.0, 2.0, 201)
+    mask = np.zeros(201, dtype=bool)
+    mask[[10, 11, 12, 50, 120, 121]] = True
+    windows = metrics.disturbance_windows(mask, t)
+    assert np.sum(windows[:, 1] - windows[:, 0]) == pytest.approx(6 * 0.01)
+
+
+def test_disturbance_windows_refuse_mismatched_shapes():
+    with pytest.raises(ValueError, match="shape"):
+        metrics.disturbance_windows(np.zeros(3, dtype=bool), T10)
+
+
+def test_dipole_mask_is_strictly_above_the_threshold():
+    field = np.array([[0.0, 0.0, 0.5], [0.0, 0.6, 0.8], [0.0, 0.0, 1.5]])
+    assert metrics.dipole_mask(field).tolist() == [False, False, True]
+    assert metrics.dipole_mask(field, threshold=0.4).tolist() == [True, True, True]
+
+
+def test_hard_iron_mask_marks_any_change_from_the_first_sample():
+    offset = np.array([[5.0, 0, 0], [5.0, 0, 0], [5.0, 1e-12, 0], [5.0, 0, 0]])
+    assert metrics.hard_iron_mask(offset).tolist() == [False, False, True, False]
+    assert metrics.hard_iron_mask(np.zeros((0, 3))).tolist() == []
+
+
+def test_dynamic_mask_is_dynamic_errors_partition():
+    rng = np.random.default_rng(5)
+    acceleration = rng.normal(scale=1.0, size=(400, 3))
+    error = rng.uniform(size=400)
+    mask = metrics.dynamic_mask(acceleration, threshold=1.2)
+    static, dynamic = metrics.dynamic_error(error, acceleration, threshold=1.2)
+    assert dynamic == pytest.approx(np.mean(error[mask]))
+    assert static == pytest.approx(np.mean(error[~mask]))
+
+
+def _step(settle_at, t_end=10.0):
+    """1 kHz record: 5 degrees of error until `settle_at`, 0.1 degree after."""
+    t = np.round(np.arange(0.0, t_end + 1e-9, 0.001), 9)
+    error = np.where(t < settle_at, np.deg2rad(5.0), np.deg2rad(0.1))
+    return t, error
+
+
+def test_recovery_is_counted_from_the_windows_end():
+    t, error = _step(settle_at=4.0)
+    windows = np.array([[2.0, 3.0]])
+    np.testing.assert_allclose(metrics.recovery_time(error, t, windows), [1.0],
+                               atol=1e-9)
+
+
+def test_an_error_settled_at_the_end_recovers_in_zero():
+    t, error = _step(settle_at=2.5)
+    np.testing.assert_allclose(metrics.recovery_time(error, t, [[2.0, 3.0]]), [0.0],
+                               atol=1e-12)
+
+
+def test_an_error_that_never_settles_has_no_recovery():
+    t, error = _step(settle_at=np.inf)
+    assert np.isnan(metrics.recovery_time(error, t, [[2.0, 3.0]])).all()
+
+
+def test_a_window_that_closes_the_record_has_no_recovery():
+    t, error = _step(settle_at=0.0)
+    assert np.isnan(metrics.recovery_time(error, t, [[9.5, 10.0]])).all()
+    assert np.isnan(metrics.recovery_time(error, t, [[8.0, 9.5]])).all()
+
+
+def test_recovery_is_measured_per_window():
+    t, error = _step(settle_at=4.0)
+    recovery = metrics.recovery_time(error, t, [[1.0, 2.0], [2.5, 3.0], [6.0, 7.0]])
+    np.testing.assert_allclose(recovery, [2.0, 1.0, 0.0], atol=1e-9)
+
+
+def test_no_windows_no_recoveries():
+    t, error = _step(settle_at=4.0)
+    assert metrics.recovery_time(error, t, np.zeros((0, 2))).shape == (0,)
+
+
+# ═══ §11.8 — gyroscope bias and consistency ════════════════════════════════════
+
+def test_bias_error_is_signed_per_axis():
+    b_est = np.array([[0.01, -0.02, 0.0]])
+    b_ref = np.array([[0.02, -0.02, 0.005]])
+    np.testing.assert_allclose(metrics.bias_error(b_est, b_ref),
+                               [[-0.01, 0.0, -0.005]])
+
+
+@pytest.mark.parametrize("shapes", [((3, 3), (4, 3)), ((3,), (3,)), ((2, 2), (2, 2))])
+def test_bias_error_needs_two_matching_n_by_3_arrays(shapes):
+    with pytest.raises(ValueError, match="bias_error"):
+        metrics.bias_error(np.zeros(shapes[0]), np.zeros(shapes[1]))
+
+
+def _drawn(n=20000, seed=11):
+    """References, covariances, and estimates whose error is drawn from them."""
+    rng = np.random.default_rng(seed)
+    reference = Rotation.random(n, random_state=rng)
+    factors = rng.normal(scale=0.02, size=(n, 3, 3))
+    P = factors @ factors.transpose(0, 2, 1) + 1e-5 * np.eye(3)
+    e = np.einsum("nij,nj->ni", np.linalg.cholesky(P), rng.normal(size=(n, 3)))
+    estimate = reference * Rotation.from_rotvec(e).inv()
+    return (estimate.as_quat(scalar_first=True),
+            reference.as_quat(scalar_first=True), P, e)
+
+
+def test_the_nees_error_is_the_world_frame_error_rotation():
+    q_est, q_ref, P, e = _drawn(n=50)
+    expected = np.einsum("ni,nij,nj->n", e, np.linalg.inv(P), e)
+    np.testing.assert_allclose(metrics.nees(q_est, q_ref, P), expected, rtol=1e-6)
+
+
+def test_nees_of_errors_drawn_from_p_averages_the_degrees_of_freedom():
+    q_est, q_ref, P, _ = _drawn()
+    summary = metrics.summarize_nees(metrics.nees(q_est, q_ref, P))
+    assert summary["mean"] == pytest.approx(ranges.MetricRanges.NEES_DOF, abs=0.1)
+    assert summary["in_bounds"] == pytest.approx(0.95, abs=0.01)
+
+
+@pytest.mark.parametrize("scale, mean", [(0.25, 12.0), (4.0, 0.75)])
+def test_nees_tells_overconfident_from_overcautious(scale, mean):
+    """A covariance four times too small reads four times the dof; four times
+    too large, a quarter."""
+    q_est, q_ref, P, _ = _drawn()
+    found = metrics.summarize_nees(metrics.nees(q_est, q_ref, scale * P))["mean"]
+    assert found == pytest.approx(mean, rel=0.05)
+
+
+def test_nees_is_sign_invariant_and_broadcasts_one_covariance():
+    q_est, q_ref, _, _ = _drawn(n=20)
+    P = np.diag([1e-3, 2e-3, 3e-3])
+    np.testing.assert_allclose(metrics.nees(-q_est, q_ref, P),
+                               metrics.nees(q_est, q_ref, np.tile(P, (20, 1, 1))))
+
+
+def test_nees_refuses_a_singular_covariance():
+    q = attitudes((1.0, 2.0, 3.0))
+    with pytest.raises(ValueError, match="singular"):
+        metrics.nees(q, q, np.diag([1e-3, 1e-3, 0.0]))
+
+
+def test_nees_refuses_a_covariance_of_the_wrong_shape():
+    q = attitudes((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
+    with pytest.raises(ValueError, match="P must be"):
+        metrics.nees(q, q, np.tile(np.eye(3), (3, 1, 1)))
+
+
+def test_the_nees_bounds_are_the_chi_square_quantiles():
+    from scipy.stats import chi2
+    low, high = ranges.MetricRanges.NEES_BOUNDS
+    assert low == chi2.ppf(0.025, ranges.MetricRanges.NEES_DOF)
+    assert high == chi2.ppf(0.975, ranges.MetricRanges.NEES_DOF)
+
+
+def test_summarize_nees_of_nothing_is_nan():
+    summary = metrics.summarize_nees(np.zeros(0))
+    assert np.isnan(summary["mean"]) and np.isnan(summary["in_bounds"])
+    
 # ═══ §11.5 — no framework dependency ═══════════════════════════════════════════
 
 def test_metrics_import_nothing_from_sensors_or_ahrs():
@@ -537,3 +803,12 @@ def test_metrics_take_plain_arrays():
     metrics.steady_state_error(error)
     metrics.dynamic_error(error, np.zeros((2, 3)), threshold=1.0)
     metrics.summarize(error)
+    metrics.euler_error(q, q)
+    metrics.gimbal_mask(q)
+    metrics.dipole_mask(np.zeros((2, 3)))
+    metrics.hard_iron_mask(np.zeros((2, 3)))
+    metrics.dynamic_mask(np.zeros((2, 3)))
+    windows = metrics.disturbance_windows(np.array([True, False]), t)
+    metrics.recovery_time(error, t, windows)
+    metrics.bias_error(np.zeros((2, 3)), np.zeros((2, 3)))
+    metrics.summarize_nees(metrics.nees(q, q, np.eye(3)))
