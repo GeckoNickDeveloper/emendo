@@ -20,7 +20,6 @@ emendo = "emendo.cli:main"
 [project.optional-dependencies]
 dev = [
     "pytest",
-    "ahrs>=0.4",
     "emendo[studio]",
 ]
 studio = [

@@ -123,6 +123,14 @@ class Channels:                         # namespace, no instantiation
         "magnetometer",
     )
 
+    # The same three, as an estimator names them (BaseEstimator.USES and
+    # .SKIPPABLE, §12). Short because they are the keyword names of
+    # BaseEstimator.update; in ALL's order, so zip(ALL, ESTIMATOR) pairs them.
+    ESTIMATOR = (
+        "accel",
+        "gyro",
+        "mag",
+    )
 
 class Units:                            # namespace, no instantiation
     # PUBLISHED (§4.8). Device.units returns the matching entry.

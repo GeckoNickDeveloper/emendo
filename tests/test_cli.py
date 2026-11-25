@@ -1,18 +1,13 @@
 """
-The four compositions end to end (§10.2): truth, generate, evaluate, run —
-each driven through main() exactly as the shell drives it, into tmp_path, and
-read back from the archive it wrote.
+The compositions end to end (§10.2): truth and generate, each driven through
+main() exactly as the shell drives it, into tmp_path, and read back from the
+archive it wrote. Grid alignment (§10.5) is tested here on real grids until it
+moves to emendo.bench with the harness (v1.3.0).
 
 WHY THIS FILE EXISTS. Every stage these commands compose had its own tests, and
 none of them noticed when the composition stopped working: Capabilities lost
 library_versions() and the estimators gained a required magnetic_ref, and
 nothing called the commands. These tests call the commands.
-
-ONE REAL ESTIMATOR (ruling). Driving filters is evaluate's job, so a fake would
-test a different program; one is enough because the estimators' own suite
-covers each filter. It is the registry's first name, not a literal here, so a
-rename cannot leave this file testing nothing. Scores are never asserted —
-that is the estimators' suite's business — only the report's shape.
 
 THE DOCUMENTS ARE studio's TEMPLATES: the smallest scenario and profile emendo
 accepts, maintained in one place. Loading them needs no Flask.
@@ -28,8 +23,6 @@ import zipfile
 import numpy as np
 import pytest
 
-from emendo import metrics
-from emendo.ahrs import EstimatorRegistry
 from emendo.capabilities import Capabilities
 from emendo.cli import _evaluate, _output, main
 from emendo.cli._main import load_scenario
@@ -38,7 +31,6 @@ from emendo.sensors import GroundTruth
 from emendo.sensors.generators import Generator
 from emendo.studio import _templates
 
-ESTIMATOR = EstimatorRegistry.names()[0]
 CORE = ("numpy", "scipy", "pygeomag", "emendo")          # §13.5's four
 
 
@@ -60,14 +52,6 @@ def _generate(files, name = "g", seed = 7):
     assert main(["generate", "-S", files["S"], "-I", files["I"],
                  "--seed", str(seed), "--out", str(files["dir"] / name)]) == 0
     return files["dir"] / f"{name}.zip"
-
-
-def _rewrite_metadata(path, change):
-    """Copy an archive with its metadata changed: a run another tool wrote."""
-    arrays, metadata = _output.read(path)
-    change(metadata)
-    return _output.write(path.with_name(f"edited_{path.name}"), arrays, metadata)
-
 
 # ─── truth ─────────────────────────────────────────────────────────────────────
 
@@ -148,143 +132,6 @@ def test_the_metadata_is_plain_json(files):
     with zipfile.ZipFile(_generate(files)) as archive:
         json.loads(archive.read(_output.METADATA_MEMBER))
 
-
-# ─── evaluate ──────────────────────────────────────────────────────────────────
-
-def test_evaluate_scores_an_estimator(files, capsys):
-    run = _generate(files)
-    capsys.readouterr()
-    out = files["dir"] / "report"
-    assert main(["evaluate", str(run), "-E", ESTIMATOR, "--out", str(out)]) == 0
-    report = json.loads((files["dir"] / "report.json").read_text())
-    assert report["samples"] > 0 and report["seed"] == 7
-    result = report["estimators"][ESTIMATOR]
-    assert result["version"]
-    assert {"total", "tilt", "heading", "convergence_time", "steady_state",
-            "static_error", "dynamic_error"} <= set(result)
-    assert ESTIMATOR in capsys.readouterr().out
-
-
-
-def test_evaluate_reports_the_blind_axis_split(files):
-    """C4: magnitudes summarized like every other error, the signed mean apart,
-    all in degrees in the file."""
-    run = _generate(files)
-    out = files["dir"] / "report"
-    assert main(["evaluate", str(run), "-E", ESTIMATOR, "--out", str(out)]) == 0
-    result = json.loads((files["dir"] / "report.json").read_text())[
-        "estimators"][ESTIMATOR]
-    for key in ("blind_axis", "corrected_axes"):
-        assert list(result[key]) == list(metrics.ORDER)
-        assert all(value >= 0.0 for value in result[key].values())
-    assert isinstance(result["blind_axis_bias"], float)
-    assert abs(result["blind_axis_bias"]) <= result["blind_axis"]["max"] + 1e-9
-    assert result["blind_axis"]["max"] <= result["total"]["max"] + 1e-9
-
-def test_evaluate_configures_each_estimator_with_the_runs_field(files,
-                                                               monkeypatch):
-    """The value handed over is the one `generate` published — nothing
-    recomputed on the evaluating side (§1.3)."""
-    run = _generate(files)
-    seen = []
-    real = EstimatorRegistry.resolve
-
-    def spying(name):
-        cls = real(name)
-        def build(**kwargs):
-            seen.append(kwargs["magnetic_ref"])
-            return cls(**kwargs)
-        return build
-
-    monkeypatch.setattr(EstimatorRegistry, "resolve", staticmethod(spying))
-    _evaluate.command(run, [ESTIMATOR], dynamic_threshold = 1.0)
-    _, metadata = _output.read(run)
-    assert np.array_equal(seen[0], metadata["magnetic_reference"])
-
-
-def test_evaluate_refuses_a_truth_only_run(files, capsys):
-    assert main(["evaluate", str(_truth(files)), "-E", ESTIMATOR]) == 2
-    assert "truth-only" in capsys.readouterr().err
-
-
-def test_evaluate_refuses_a_run_without_a_magnetic_reference(files, capsys):
-    run = _rewrite_metadata(_generate(files),
-                            lambda metadata: metadata.pop("magnetic_reference"))
-    assert main(["evaluate", str(run), "-E", ESTIMATOR]) == 2
-    err = capsys.readouterr().err
-    assert "magnetic_reference" in err and "Traceback" not in err
-
-
-def test_the_missing_reference_is_a_configuration_error(files):
-    with pytest.raises(ConfigurationError):
-        _evaluate.magnetic_reference(files["dir"] / "x.zip", {})
-
-
-@pytest.mark.parametrize("command", ["evaluate", "run"])
-def test_an_unknown_estimator_is_an_argument_error(files, capsys, command):
-    """A CLI error (ruling): argparse's exit 2, naming what is registered,
-    before anything is read or generated."""
-    argv = (["evaluate", str(files["dir"] / "never.zip")] if command == "evaluate"
-            else ["run", "-S", files["S"], "-I", files["I"],
-                  "--out", str(files["dir"] / "never")])
-    with pytest.raises(SystemExit) as raised:
-        main([*argv, "-E", "no-such-filter"])
-    assert raised.value.code == 2
-    err = capsys.readouterr().err
-    assert "no-such-filter" in err
-    assert all(name in err for name in EstimatorRegistry.names())
-    assert not (files["dir"] / "never.zip").exists()
-
-
-# ─── run ───────────────────────────────────────────────────────────────────────
-
-def _run(files, *extra, name = "whole"):
-    return main(["run", "-S", files["S"], "-I", files["I"], "-E", ESTIMATOR,
-                 "--out", str(files["dir"] / name), *extra])
-
-
-def test_run_writes_the_report_and_drops_the_run(files):
-    assert _run(files) == 0
-    assert (files["dir"] / "whole.json").is_file()
-    assert not (files["dir"] / "whole.zip").exists()
-
-
-def test_keep_run_keeps_the_run(files):
-    assert _run(files, "--keep-run") == 0
-    assert (files["dir"] / "whole.zip").is_file()
-
-
-def test_run_is_generate_then_evaluate(files):
-    """A composition, not a fifth path (§10.2): the same numbers either way."""
-    _run(files, "--seed", "5", name = "composed")
-    run = _generate(files, "apart", seed = 5)
-    main(["evaluate", str(run), "-E", ESTIMATOR,
-          "--out", str(files["dir"] / "apart")])
-    composed = json.loads((files["dir"] / "composed.json").read_text())
-    apart = json.loads((files["dir"] / "apart.json").read_text())
-    assert composed["estimators"] == apart["estimators"]
-
-
-def _failing_evaluate(monkeypatch):
-    def fail(*args, **kwargs):
-        raise ConfigurationError("evaluation failed on purpose")
-    monkeypatch.setattr(_evaluate, "command", fail)
-
-
-def test_a_failed_run_leaves_nothing_behind(files, monkeypatch):
-    _failing_evaluate(monkeypatch)
-    assert _run(files) == 2
-    assert not (files["dir"] / "whole.zip").exists()
-    assert not (files["dir"] / "whole.json").exists()
-
-
-def test_a_failed_run_with_keep_run_keeps_the_half_that_succeeded(files,
-                                                                 monkeypatch):
-    _failing_evaluate(monkeypatch)
-    assert _run(files, "--keep-run") == 2
-    assert (files["dir"] / "whole.zip").is_file()
-
-
 # ─── Errors ────────────────────────────────────────────────────────────────────
 
 def test_a_missing_scenario_file_is_exit_2(files, capsys):
@@ -302,8 +149,7 @@ def test_a_scenario_emendo_rejects_is_exit_2_naming_the_file(files, capsys):
                  "--out", str(files["dir"] / "t")]) == 2
     assert "broken.json" in capsys.readouterr().err
 
-
-# ─── evaluate: multi-rate grid (B1 / C1, then multi-rate scoring) ───────────
+# ─── alignment: multi-rate grid (B1 / C1, then multi-rate scoring) ───────────
 
 _SENSORS = ("accelerometer", "gyroscope", "magnetometer")
 
@@ -390,83 +236,7 @@ def test_a_reference_that_does_not_nest_is_refused(files):
 def test_an_unknown_missing_mode_is_refused(files):
     with pytest.raises(ConfigurationError, match = "missing"):
         _evaluate.align(_stamped_run(files, 1, (1, 1, 1)), "interpolate")
-
-
-# ─── evaluate: skip refuses what a source cannot do without ───────────────────
-
-ALL = ["complementary", "madgwick", "ekf", "mahony", "saam"]
-
-
-def _multirate(files, decimations, name):
-    profile = _templates.profile()
-    for sensor, decimation in zip(_SENSORS, decimations):
-        profile["config"][sensor]["decimation"] = decimation
-    path = files["dir"] / f"{name}.json"
-    path.write_text(json.dumps(profile), encoding = "utf-8")
-    assert main(["generate", "-S", files["S"], "-I", str(path),
-                 "--out", str(files["dir"] / name)]) == 0
-    return files["dir"] / f"{name}.zip"
-
-
-@pytest.mark.parametrize("decimations, refused", [
-    ((1, 1, 2), {"complementary": "mag", "saam": "mag"}),
-    ((2, 1, 1), {"complementary": "accel", "saam": "accel", "ekf": "accel"}),
-    ((1, 2, 1), {"complementary": "gyro", "madgwick": "gyro", "ekf": "gyro",
-                 "mahony": "gyro"}),
-])
-def test_skip_refuses_exactly_what_each_source_lacks(files, decimations, refused):
-    report = _evaluate.command(_multirate(files, decimations, "skip"), ALL,
-                               missing = "skip")
-    for name, result in report["estimators"].items():
-        if name in refused:
-            assert result == {"version": result["version"],
-                              "refused": f"skip unsupported: {refused[name]}"}
-        else:
-            assert "refused" not in result and "total" in result
-
-
-def test_repeat_scores_everyone(files):
-    report = _evaluate.command(_multirate(files, (1, 2, 2), "repeat"), ALL)
-    assert all("total" in result for result in report["estimators"].values())
-
-
-def test_on_one_grid_skip_and_repeat_are_the_same(files):
-    run = _generate(files)
-    skip = _evaluate.command(run, ALL, missing = "skip")["estimators"]
-    repeat = _evaluate.command(run, ALL, missing = "repeat")["estimators"]
-    # Through JSON: a convergence_time that never happened is NaN, and
-    # NaN != NaN in a plain dict comparison.
-    assert json.dumps(skip, sort_keys = True) == json.dumps(repeat, sort_keys = True)
-
-
-def test_the_report_records_the_mode_and_every_delay(files):
-    run = _multirate(files, (1, 1, 2), "delays")
-    report = _evaluate.command(run, ["madgwick"], missing = "skip")
-    _, metadata = _output.read(run)
-    assert report["missing"] == "skip"
-    assert report["group_delay"] == {
-        sensor: metadata["devices"][sensor]["group_delay_seconds"]
-        for sensor in _SENSORS}
-
-
-def test_the_cli_passes_missing_through_and_shows_refusals(files, capsys):
-    run = _multirate(files, (1, 1, 2), "cli")
-    out = files["dir"] / "cli_report"
-    assert main(["evaluate", str(run), "-E", "saam", "-E", "madgwick",
-                 "--missing", "skip", "--out", str(out)]) == 0
-    assert "refused (skip unsupported: mag)" in capsys.readouterr().out
-    written = json.loads((files["dir"] / "cli_report.json").read_text())
-    assert written["missing"] == "skip"
-    assert written["estimators"]["saam"]["refused"] == "skip unsupported: mag"
-
-
-def test_an_unknown_missing_mode_is_an_argparse_error(files):
-    with pytest.raises(SystemExit):
-        main(["evaluate", str(_generate(files)), "-E", "saam",
-              "--missing", "interpolate"])
-        
-        
-        
+ 
 # ─── python -m emendo.cli (C11) ───────────────────────────────────────────────
 
 def _module(*arguments):
