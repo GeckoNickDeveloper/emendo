@@ -1,9 +1,7 @@
 """
-Grid reconciliation (§10.5), awaiting its move to emendo.bench (v1.3.0).
+Grid reconciliation (§10.5), moved unchanged from the command line (v1.3.0).
 
-What is left of `emendo evaluate` once the estimators went: the part that puts
-three channels and the reference on one grid. It moves to bench unchanged,
-with the harness that uses it.
+Puts the three channels and the reference on one grid: the fastest sensor's.
 
 THE GRIDS DO NOT MATCH, and reconciling them is the evaluator's job. Reference
 is oversampled; the three channels are each decimated by their own factor
@@ -120,3 +118,14 @@ def align(arrays: dict, missing: str = "repeat") -> tuple:
                               t_reference, t)
 
     return (t, *placed, quat_ref, acceleration)
+
+
+def reference_on(arrays: dict, name: str, t: np.ndarray) -> np.ndarray | None:
+    """
+    An optional truth array of the reference grid (hard_iron,
+    dipole_magnetic_field, gyro_bias_ref), subsampled exactly onto t; None
+    when the run does not carry it.
+    """
+    if name not in arrays:
+        return None
+    return _subsample("reference", arrays[name], arrays["t_reference"], t)

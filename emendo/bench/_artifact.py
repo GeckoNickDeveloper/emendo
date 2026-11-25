@@ -1,5 +1,5 @@
 """
-The published artifact (§13.2).
+The run artifact (§13.2), moved from cli/_output.py in v1.3.0.
 
 ONE FILE, FLAT. A run is a `.zip` containing metadata.json and one .npy per
 array:
@@ -11,7 +11,10 @@ array:
     ├── flags.npy
     ├── t_accelerometer.npy  accelerometer.npy
     ├── t_gyroscope.npy      gyroscope.npy
-    └── t_magnetometer.npy   magnetometer.npy
+    ├── t_magnetometer.npy   magnetometer.npy
+    └── hard_iron.npy  dipole_magnetic_field.npy  gyro_bias_ref.npy
+                             truth on the reference grid, each only when the
+                             scenario or the profile declares it
 
 WHY ONE FILE. Metadata and arrays travelling separately can be separated, and a
 report describing the wrong run is a failure that looks like a result. A single
@@ -124,7 +127,7 @@ def read(path: Path) -> tuple[dict[str, np.ndarray], dict]:
     """
     Everything. Returns (arrays, metadata).
 
-    Used by `emendo evaluate`, which needs the measurements and the reference
+    Used by Run.load, which needs the measurements and the reference
     together. A consumer wanting one channel should use read_array instead.
     """
     path = Path(path)
@@ -167,10 +170,10 @@ def _check_schema(path: Path, metadata: dict) -> None:
 
 def truth_arrays(sample) -> dict[str, np.ndarray]:
     """
-    Arrays from a GroundTruthSample. What `emendo truth` writes.
+    Arrays from a GroundTruthSample. What a truth-only run carries.
 
     BOTH HALVES (§7.2). ideal is what a perfect instrument would read; reference
-    is what actually happened. `truth` writes both because it has no devices to
+    is what actually happened. `truth` keeps both because it has no devices to
     degrade the ideal with — it IS the ideal case, and a consumer comparing an
     estimator against ideal inputs is a legitimate use.
     """
@@ -256,8 +259,8 @@ def metadata(*, scenario, profile, truth, report, seed: int,
         "gravity_magnitude": truth.gravity_magnitude,
         "anchor": list(scenario.config.authored.anchor),
         "date": scenario.config.authored.date,
-        # ENU uT at the anchor: what `evaluate` hands each estimator as its
-        # magnetic_ref, since it may not compute it (§1.3).
+        # ENU uT at the anchor: what evaluate hands each filter in its
+        # Environment, since it may not compute it (§1.3).
         "magnetic_reference": [float(v) for v in truth.magnetic_reference],
         "magnetic_blackout_zone": truth.in_blackout_zone,
         "magnetic_caution_zone": truth.in_caution_zone,

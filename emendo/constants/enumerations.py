@@ -108,3 +108,19 @@ class CovarianceFrames:                 # namespace, no instantiation
         "world",                # default: already the frame NEES uses
         "body",                 # rotated to world by the harness
     )
+
+
+class Disturbances:                     # namespace, no instantiation
+    """
+    The disturbance windows a report counts (§11.7). INTERNAL: chosen by the
+    library, recorded in the report and the series archive, never authored.
+
+    Each is read from the run's truth: the dipoles' share of the field, the
+    hard-iron offset, and the kinematic acceleration. In this order in every
+    report, so two reports line up without inspecting keys.
+    """
+    KINDS = (
+        "dipole",               # |dipole_magnetic_field| above a threshold
+        "hard_iron",            # the offset differs from its value at sample 0
+        "dynamic",              # |acc_kinematic_body| above a threshold
+    )
