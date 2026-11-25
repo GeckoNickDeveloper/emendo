@@ -136,6 +136,28 @@ def _exists(dotted: str) -> bool:
     root = PACKAGE_ROOT.parent
     return (root / rel).is_dir() or (root / rel).with_suffix(".py").is_file()
 
+def _is_type_checking(node: ast.AST) -> bool:
+    """`if TYPE_CHECKING:` or `if typing.TYPE_CHECKING:`."""
+    test = node.test
+    return ((isinstance(test, ast.Name) and test.id == "TYPE_CHECKING")
+            or (isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"))
+
+
+def _runtime_nodes(tree: ast.AST):
+    """
+    Every node that can execute: ast.walk, minus the bodies of
+    `if TYPE_CHECKING:` blocks (their `else` stays). Those imports exist for
+    linters and type checkers and never run, so they are not import edges
+    (v1.3.0: the root's block names every subpackage).
+    """
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        yield node
+        if isinstance(node, ast.If) and _is_type_checking(node):
+            stack.extend(node.orelse)
+            continue
+        stack.extend(ast.iter_child_nodes(node))
 
 def _edges() -> list[Edge]:
     out: list[Edge] = []
@@ -144,7 +166,7 @@ def _edges() -> list[Edge]:
         is_init = path.name == "__init__.py"
         package = _package_of(src, is_init)
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
+        for node in _runtime_nodes(tree):
             if isinstance(node, ast.ImportFrom):
                 if node.level:
                     dst, to_init = _resolve(package, node.level, node.module)
@@ -433,6 +455,24 @@ def test_top_level_init_is_not_eager():
           "module __getattr__."
     )
 
+def test_only_type_checking_bodies_are_skipped():
+    """The skip hides imports that never run, and nothing else: a real import
+    beside the block, and the block's `else`, are still edges."""
+    tree = ast.parse(
+        "from typing import TYPE_CHECKING\n"
+        "import typing\n"
+        "if TYPE_CHECKING:\n"
+        "    from . import hidden\n"
+        "else:\n"
+        "    from . import kept_else\n"
+        "if typing.TYPE_CHECKING:\n"
+        "    import hidden_too\n"
+        "from . import kept\n"
+    )
+    names = {alias.name for node in _runtime_nodes(tree)
+             if isinstance(node, (ast.Import, ast.ImportFrom))
+             for alias in node.names}
+    assert names == {"TYPE_CHECKING", "typing", "kept_else", "kept"}
 
 # ─── Sanity: every module parses ───────────────────────────────────────────────
 

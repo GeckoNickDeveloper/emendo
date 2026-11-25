@@ -628,6 +628,19 @@ def test_no_document_structure():
 
 # ═══ §2.1 — the one-way mirror ═════════════════════════════════════════════════
 
+def _runtime_nodes(tree):
+    """ast.walk, minus `if TYPE_CHECKING:` bodies: imports that never run
+    (the root's block names capabilities for linters, v1.3.0)."""
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        yield node
+        if (isinstance(node, ast.If) and isinstance(node.test, ast.Name)
+                and node.test.id == "TYPE_CHECKING"):
+            stack.extend(node.orelse)
+            continue
+        stack.extend(ast.iter_child_nodes(node))
+
 def test_nothing_internal_imports_capabilities():
     """
     ═══ THE ARCHITECTURAL RULE ═══
@@ -654,7 +667,7 @@ def test_nothing_internal_imports_capabilities():
         if {"cli", "studio", "bench"} & set(path.parts):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
+        for node in _runtime_nodes(tree):
             names = []
             if isinstance(node, ast.ImportFrom):
                 names = [node.module or ""] + [a.name for a in node.names]
