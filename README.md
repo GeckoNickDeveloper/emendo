@@ -10,8 +10,11 @@ estimators comparable, by giving both the same data and a known answer.
 ```
 scenario.json  ─┐
                 ├─► trajectory ─► ground truth ─► measurements ─► run.zip
-profile.json   ─┘                      │
-                                       └────► constraint report
+profile.json   ─┘                      │                              │
+                                       └────► constraint report       │
+                                                                      ▼
+                          your filters (BaseEstimator) ──► evaluate ──► report.json
+                                                                        report.series.zip
 ```
 
 ---
@@ -48,9 +51,10 @@ What that buys:
 error model it was given and no others. emendo is a controlled environment, not
 a substitute for field validation.
 
-**Not a filter library.** It ships an estimator *interface* so third-party
-filters can be scored on the same footing; it is not where you go for a good
-Madgwick implementation.
+**Not a filter library.** It ships an estimator *interface* and no estimators,
+so third-party filters are scored on the same footing. Every algorithm, and its
+tuning, lives in your code; emendo neither ships a baseline nor searches for
+gains.
 
 **Not a trajectory optimiser.** It evaluates what you authored, reports whether
 that trajectory exceeded the limits you declared, and does not attempt to fix it.
@@ -71,14 +75,16 @@ corpus and the same profile runs against every scenario. That is what makes
 "this filter does better on tactical-grade hardware" a claim the data can
 actually support.
 
-The estimator appears in **neither file**. It is chosen at evaluation time, so
-scoring three filters against one run does not require regenerating anything.
+The estimator appears in **neither file**. It is handed to `evaluate` as a
+Python object at evaluation time, so scoring three filters — or one filter at
+three tunings — against one run does not require regenerating anything.
 
 ---
 ## Rest phases
 
-Most estimators need a still start, and a fair benchmark gives them one. A
-scenario declares it in `config.authored.rest`:
+Most estimators need a still start, and a fair benchmark gives them one; a
+cold start (see Writing a filter) requires it. A scenario declares it in
+`config.authored.rest`:
 
 ```json
 "rest": {"before": 5.0, "after": 2.0}
@@ -149,61 +155,109 @@ import emendo.ahrs         # loads nothing from emendo.sensors
 
 If you have your own recordings, you want `emendo.metrics` and `emendo.ahrs`. If
 you have your own filter, you want the published `run.zip` and nothing else.
-Neither half imports the other, and `emendo evaluate` taking no scenario and no
-profile is that separation made observable at the command line.
+Neither half imports the other, and `evaluate` taking a run — never a scenario
+or a profile — is that separation made observable in the API.
 
 ---
 
 ## Quick start
 
-```sh
-# ground truth only — no noise, no bias, no devices
-emendo truth -S scenario.json -I profile.json --out truth
+```python
+from emendo.bench import simulate, load_run, evaluate, Cold, Warm
 
-# a full run: ground truth plus simulated measurements
-emendo generate -S scenario.json -I profile.json --seed 42 --out run
+run = simulate("scenario.json", "profile.json", seed = 42)   # ground truth + measurements
+run.save("run.zip")
 
-# score estimators against an existing run
-emendo evaluate run.zip -E madgwick -E complementary --out report
-
-# all of the above, in one process
-emendo run -S scenario.json -I profile.json -E madgwick --seed 42 --out report
+result = evaluate({"mahony_a": Mahony(k_p = 1.0, k_i = 0.3),     # your filters,
+                   "mahony_b": Mahony(k_p = 2.0, k_i = 0.1)},    # labelled
+                  load_run("run.zip"),
+                  start = Warm(offset = ([0, 0, 1], 5.0)))      # 5° of heading error
+print(result.summary())
+result.save("report")        # report.json and report.series.zip
 ```
 
-Exactly two overrides exist — `--seed` and `--estimator`. There is no
-`--frequency` and no `--kinematic`, ever. A run whose parameters came half from a
-file and half from a shell history is not reproducible, and everything else lives
-in the two files where it is versioned, hashed and published.
+`truth(scenario, profile)` builds the ground truth alone, with no devices.
+`scenario` and `profile` are each a path or a loaded object. The same API is
+reachable from the root — `emendo.simulate`, `emendo.evaluate` — without
+`import emendo` loading anything until it is used.
 
-### As a library
+The only command line left is the authoring frontend, where scenarios and
+profiles are made:
+
+```sh
+emendo studio            # served on 127.0.0.1:4242
+```
+
+A run's parameters live in the two files, where they are versioned, hashed and
+published. What an evaluation chooses — the start, how slower sensors fill the
+fastest one's grid (`missing = "repeat" | "skip"`), the dynamic, dipole and
+gimbal thresholds — is a keyword argument, and the report records it.
+
+### Writing a filter
+
+Subclass `BaseEstimator`. emendo owns the loop: samples arrive one at a time,
+in order, and no filter sees the future.
 
 ```python
-import json
 import numpy as np
+from emendo.ahrs import BaseEstimator
 
-from emendo.scenarios import ScenarioSerializer
-from emendo.profiles import ProfileSerializer
-from emendo.sensors import GroundTruth, IMU
-from emendo.sensors.generators import Generator
+class Mahony(BaseEstimator):
+    name = "mahony"
+    version = "1.0"
+    USES = frozenset({"accel", "gyro", "mag"})   # anything else arrives as None
+    SKIPPABLE = frozenset({"mag"})               # may be None at an instant
+    WARM_START = True
 
-scenario = ScenarioSerializer.from_dict(json.load(open("scenario.json")))
-profile = ProfileSerializer.from_dict(json.load(open("profile.json")))
+    def __init__(self, *, k_p, k_i, name = None):   # tuning is required, never hidden
+        super().__init__(name = name)
+        self.k_p, self.k_i = k_p, k_i
 
-generator = Generator(scenario.config)          # the spline solve happens here, once
-truth = GroundTruth(generator)
+    @property
+    def params(self):                             # stored verbatim in the report
+        return {"k_p": self.k_p, "k_i": self.k_i}
 
-rate = profile.config.sampling.oversampled_rate
-t = np.linspace(0.0, generator.duration,
-                int(generator.duration * rate) + 1)
-sample = truth.evaluate(t)
+    def start_cold(self, env, t, accel, gyro, mag):
+        ...   # the whole initial rest at once; return the attitude at its end
 
-imu = IMU(profile.config)
-measurement = imu.measure(sample.ideal, sample.t, np.random.SeedSequence(42))
+    def start_warm(self, env, q0):
+        ...   # start from q0, the truth at t[0] with any offset applied
+
+    def update(self, dt, accel, gyro, mag):
+        ...   # one sample; return (4,) wxyz, world -> body
 ```
 
-Note `sample.ideal`, not `sample`. The ground truth splits into what a perfect
-instrument would read and what actually happened, and the devices only ever see
-the first — an estimator handed the second is being handed the answer.
+Channels are `(3,)` FLU vectors in m/s², rad/s and µT. `env` carries the run's
+magnetic reference (ENU, µT) and gravity: a filter reads the place from emendo
+and never hard-codes it. Optionally, `bias()` returns the gyroscope bias
+estimate and `covariance()` the attitude covariance (`COVARIANCE_FRAME` says
+whether it is world or body); each enables its metric.
+
+**Two starts, one per evaluation, the same for every filter.** `Cold()` hands
+each filter the scenario's whole initial rest to initialise from. `Warm()`
+hands it the truth at `t[0]` and skips the rest; `Warm(offset = (axis, deg))`
+starts it wrong by a known world-frame rotation, so convergence from a known
+distance can be measured. Either way, scoring starts at the end of the rest.
+
+A filter that cannot be scored fairly is **refused**, not scored badly: a warm
+start without `WARM_START`, a gap in a channel it cannot skip, an answer that
+is not an attitude.
+
+### What a report holds
+
+Per filter, in degrees: the total, tilt and heading errors; the split about the
+magnetic field (the axis a magnetometer is blind to, and its signed bias); roll,
+pitch and yaw, with samples near ±90° of pitch left out and counted;
+convergence time, steady-state error, and the error under static and dynamic
+motion. For each disturbance — the dipoles' field, a hard-iron change, dynamic
+motion — the number and duration of its windows, the error during them, and
+how long the filter took to recover after each. If the filter claims them,
+the gyroscope-bias error and its consistency (NEES).
+
+`report.series.zip` holds every per-sample quantity these were reduced from,
+and each filter's own estimates: enough to redraw any number in the report, or
+to compute one emendo does not ship. `metrics` defines them all over plain
+arrays, so the same definitions apply to your own recordings.
 
 ---
 
@@ -218,7 +272,7 @@ run.zip
 ├── t_reference.npy   position.npy   velocity.npy
 ├── quat_ref.npy      acc_kinematic_body.npy
 ├── ideal_specific_force.npy  ideal_angular_rate.npy  ideal_magnetic_field.npy
-├── hard_iron.npy      dipole_magnetic_field.npy      (only when declared)
+├── hard_iron.npy  dipole_magnetic_field.npy  gyro_bias_ref.npy  (when declared)
 ├── flags.npy
 ├── t_accelerometer.npy  accelerometer.npy
 ├── t_gyroscope.npy      gyroscope.npy
@@ -231,11 +285,13 @@ reference grid: what each device would read before noise, offsets, saturation,
 quantisation, filtering and decimation. They are truth, like `quat_ref`, and an
 estimator never sees them.
 
-Two more truth arrays appear only when the scenario declares what they record:
-`hard_iron.npy`, the hard-iron timeline sampled on the reference grid (body
-frame, µT), and `dipole_magnetic_field.npy`, what the scenario's enabled dipoles
-add to the field at the body (ENU, µT). A scenario with a rest also gets
-`rest_stillness` in `metadata.json` (see Rest phases).
+Three more truth arrays appear only when the scenario or the profile declares
+what they record: `hard_iron.npy`, the hard-iron timeline sampled on the
+reference grid (body frame, µT); `dipole_magnetic_field.npy`, what the
+scenario's enabled dipoles add to the field at the body (ENU, µT); and
+`gyro_bias_ref.npy`, the gyroscope bias the profile declares, drift and clamp
+included (rad/s). A scenario with a rest also gets `rest_stillness` in
+`metadata.json` (see Rest phases).
 
 Reading one channel does not materialise the rest:
 
@@ -299,11 +355,14 @@ emendo/
 │   └── constraints/   a parallel consumer of the generator
 │
 ├── metrics/       attitude error. Plain arrays. Imports neither half.
-├── ahrs/          the estimator interface. Never imports sensors/.
+├── ahrs/          the estimator interface, and no estimators. Never imports sensors/.
 │
 ├── scenarios/     ─┐
 ├── profiles/      ─┴ file ↔ object
-└── cli/           four commands, three of them compositions
+│
+├── bench/         simulate runs, score filters on them. Nothing imports it.
+├── studio/        the authoring server
+└── cli/           `emendo studio`
 ```
 
 Three invariants hold the design together:
@@ -329,17 +388,17 @@ five-point grid reports 2.4.
 
 The machinery is complete and tested: configuration, generation, ground truth,
 devices, constraints, metrics, serialization, the estimator interface, the
-reflection surface and the CLI.
+benchmark, the reflection surface and the studio.
 
 What remains is content rather than architecture:
 
-- concrete estimator implementations
 - the scenario corpus
 - the profile corpus
 
 Two sets of constants are marked `[UNSOURCED]` and need a survey before anything
-is published — the metric definitions (convergence threshold and window) and the
-noise density bounds. Both are greppable.
+is published — the metric definitions (convergence threshold and window, and
+the dynamic, dipole and gimbal thresholds) and the noise density bounds. Both
+are greppable.
 
 ---
 

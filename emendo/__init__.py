@@ -21,7 +21,7 @@ Import what you need:
 import importlib
 
 # Implementation
-__version__ = "0.0.1"
+__version__ = "1.3.0"
 
 #: emendo.bench's API, reachable as emendo.<name>.
 _BENCH = ("Run", "Result", "Cold", "Warm", "truth", "simulate", "load_run",
