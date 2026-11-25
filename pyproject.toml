@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "emendo"
+version = "0.0.1"
+description = "Short description"
+authors = [{name = "Nicholas Kania"}]
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.4",
+    "scipy>=1.17",
+    "pygeomag",
+]
+
+[project.scripts]
+emendo = "emendo.cli:main"
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "ahrs>=0.4",
+    "emendo[studio]",
+]
+studio = [
+    "flask>=3.1",
+    "pydantic>=2"
+]
+docs = [
+    "sphinx",
+    "sphinx-rtd-theme",
+    "sphinx-autodoc-typehints",
+    "myst-parser"
+]
+
+[tool.setuptools.package-data]
+# studio §3.5 — the Angular bundle ships inside the wheel. client/ is not a
+# package and is git-ignored (§16.6), so automatic discovery would skip it.
+"emendo.studio" = ["client/**/*"]
+
+[tool.pytest.ini_options]
+markers = ["integration: requires a third-party package (deselect with -m 'not integration')"]
