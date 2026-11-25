@@ -402,14 +402,13 @@ are greppable.
 
 ---
 
-## Documentation
+## Further reading
 
-| | |
-|---|---|
-| `emendo_directives_v1_1.md` | the specification |
-| `emendo_divergences_v1_1_to_v1_2.md` | decisions taken during implementation |
-| `DEFECTS.md` | defects found, with the section each relates to |
-| `user_manual.md` | authoring scenarios and profiles, reading output |
+- **[`user_manual.md`](user_manual.md):** authoring scenarios and profiles,
+  simulating runs, writing and scoring filters, and reading the results.
+- **The module docstrings:** the reference. Each says not only what the code
+  does but why it was chosen.
+- **[emendo studio manual](STUDIO_MANUAL_URL):** the authoring frontend.
 
 ---
 
