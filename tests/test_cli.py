@@ -244,7 +244,11 @@ def _module(*arguments):
                           capture_output = True, text = True, check = False)
 
 
-def test_python_m_prints_the_same_usage_as_the_entry_point(capsys):
+def test_python_m_prints_the_same_usage_as_the_entry_point(capsys, monkeypatch):
+    # argparse wraps to the terminal's width: in process that is the real
+    # terminal, in the subprocess a pipe (80). COLUMNS wins over both, and the
+    # subprocess inherits it.
+    monkeypatch.setenv("COLUMNS", "80")
     with pytest.raises(SystemExit):
         main(["--help"])
     expected = capsys.readouterr().out
