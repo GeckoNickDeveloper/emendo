@@ -179,7 +179,9 @@ result.save("report")        # report.json and report.series.zip
 `truth(scenario, profile)` builds the ground truth alone, with no devices.
 `scenario` and `profile` are each a path or a loaded object. The same API is
 reachable from the root — `emendo.simulate`, `emendo.evaluate` — without
-`import emendo` loading anything until it is used.
+`import emendo` loading anything until it is used. All three report on stderr
+as they go — in a terminal, a live progress bar and coloured results — and
+`verbose = False` silences them.
 
 The only command line left is the authoring frontend, where scenarios and
 profiles are made:

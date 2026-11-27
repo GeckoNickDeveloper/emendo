@@ -24,6 +24,10 @@ finite (3, 3). A non-unit quaternion is normalised, not refused.
 
 AN EXCEPTION FROM THE FILTER PROPAGATES. It is a bug in the user's code, and
 the traceback is what they need.
+
+PROGRESS, IF ASKED. `progress(done, total)` is called about REPORTS times per
+filter — every total // REPORTS samples, and at the last — never per sample,
+so a display costs the loop nothing measurable.
 """
 
 # Imports
@@ -37,6 +41,9 @@ from ..constants import conventions
 
 # Implementation
 CHANNELS = conventions.Channels.ESTIMATOR
+
+#: How many times per filter `progress` is called, at most (plus the last).
+REPORTS = 100
 
 
 @dataclass(frozen = True, eq = False)
@@ -70,8 +77,13 @@ def refusal(estimator: BaseEstimator, inputs: Inputs, start) -> str | None:
     return None
 
 
-def run(estimator: BaseEstimator, inputs: Inputs, start) -> Trace | str:
-    """Drive one filter through the run. A Trace, or the reason it was refused."""
+def run(estimator: BaseEstimator, inputs: Inputs, start,
+        progress = None) -> Trace | str:
+    """
+    Drive one filter through the run. A Trace, or the reason it was refused.
+
+    progress   None, or progress(done, total): updates made, of how many.
+    """
     reason = refusal(estimator, inputs, start)
     if reason is not None:
         return reason
@@ -81,6 +93,8 @@ def run(estimator: BaseEstimator, inputs: Inputs, start) -> Trace | str:
             else None for channel in CHANNELS}
     q_est = np.empty((t.size - k, 4))
     claims = _Claims(t.size - k)
+    total = t.size - 1 - k
+    stride = max(1, total // REPORTS)
 
     if start.kind == "cold":
         block = [None if values is None else values[:k + 1]
@@ -103,6 +117,8 @@ def run(estimator: BaseEstimator, inputs: Inputs, start) -> Trace | str:
         reason = claims.read(estimator, j, when)
         if reason is not None:
             return reason
+        if progress is not None and (j % stride == 0 or j == total):
+            progress(j, total)
 
     covariance = claims.covariance
     if covariance is not None and estimator.COVARIANCE_FRAME == "body":
