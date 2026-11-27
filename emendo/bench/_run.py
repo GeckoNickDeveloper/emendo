@@ -10,6 +10,10 @@ THREE WAYS TO GET ONE, each a classmethod and a free function:
 `scenario` and `profile` are each a path to the JSON file or the loaded
 object. Run.save writes the flat zip of §13.2; evaluate takes a Run or a path.
 
+VERBOSE BY DEFAULT. truth and simulate print one line to stderr — what was
+built, how long it lasts, how long it took — and say so when the trajectory
+exceeds its own limits; verbose=False silences them. Loading is silent.
+
 READ-ONLY. Every array is marked unwriteable and the mapping cannot be
 assigned to: one run is shared by every filter scored on it, and a filter that
 wrote into its input would change the data for the filters after it.
@@ -17,6 +21,7 @@ wrote into its input would change the data for the filters after it.
 
 # Imports
 import json
+import time
 from os import PathLike
 from pathlib import Path
 from types import MappingProxyType
@@ -27,6 +32,7 @@ from ..errors import ConfigurationError
 from ..profiles import Profile, ProfileSerializer
 from ..scenarios import Scenario, ScenarioSerializer
 from . import _artifact, _pipeline
+from ._display import Display
 
 # Implementation
 class Run:
@@ -44,16 +50,24 @@ class Run:
 
     @classmethod
     def truth(cls, scenario: "Scenario | str | PathLike",
-              profile: "Profile | str | PathLike") -> "Run":
+              profile: "Profile | str | PathLike", *,
+              verbose: bool = True) -> "Run":
         """Ground truth only: no devices, no noise (§9 steps 1–5)."""
-        return cls(*_pipeline.truth(_scenario(scenario), _profile(profile)))
+        began = time.perf_counter()
+        run = cls(*_pipeline.truth(_scenario(scenario), _profile(profile)))
+        Display(verbose).built(run, time.perf_counter() - began)
+        return run
 
     @classmethod
     def simulate(cls, scenario: "Scenario | str | PathLike",
-                 profile: "Profile | str | PathLike", seed: int = 0) -> "Run":
+                 profile: "Profile | str | PathLike", seed: int = 0, *,
+                 verbose: bool = True) -> "Run":
         """A full run: ground truth and measurements (§9 steps 1–8)."""
-        return cls(*_pipeline.simulate(_scenario(scenario), _profile(profile),
-                                       _seed(seed)))
+        began = time.perf_counter()
+        run = cls(*_pipeline.simulate(_scenario(scenario), _profile(profile),
+                                      _seed(seed)))
+        Display(verbose).built(run, time.perf_counter() - began)
+        return run
 
     @classmethod
     def load(cls, path: "str | PathLike") -> "Run":
@@ -99,14 +113,14 @@ class Run:
         return f"Run({scenario!r} x {profile!r}, {kind})"
 
 
-def truth(scenario, profile) -> Run:
+def truth(scenario, profile, *, verbose: bool = True) -> Run:
     """Run.truth, as a function."""
-    return Run.truth(scenario, profile)
+    return Run.truth(scenario, profile, verbose = verbose)
 
 
-def simulate(scenario, profile, seed: int = 0) -> Run:
+def simulate(scenario, profile, seed: int = 0, *, verbose: bool = True) -> Run:
     """Run.simulate, as a function."""
-    return Run.simulate(scenario, profile, seed)
+    return Run.simulate(scenario, profile, seed, verbose = verbose)
 
 
 def load_run(path) -> Run:

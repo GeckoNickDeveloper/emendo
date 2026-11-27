@@ -22,6 +22,7 @@ cost nine filters' worth of waiting.
 import json
 import math
 import re
+import time
 from collections.abc import Mapping
 
 import numpy as np
@@ -32,6 +33,7 @@ from ..constants import conventions, enumerations, ranges, schema
 from ..errors import ConfigurationError
 from . import _harness, _pipeline
 from ._align import align, reference_on
+from ._display import Display
 from ._result import Result
 from ._run import Run
 from ._starts import Cold, Warm
@@ -46,7 +48,8 @@ def evaluate(estimators, run, *, start: Cold | Warm | None = None,
              missing: str = enumerations.Missing.MODES[0],
              dynamic_threshold: float = ranges.MetricRanges.DYNAMIC_THRESHOLD,
              dipole_threshold: float = ranges.MetricRanges.DIPOLE_THRESHOLD,
-             gimbal_limit: float = ranges.MetricRanges.GIMBAL_LIMIT) -> Result:
+             gimbal_limit: float = ranges.MetricRanges.GIMBAL_LIMIT,
+             verbose: bool = True) -> Result:
     """
     Score one or more filters on one run.
 
@@ -60,6 +63,7 @@ def evaluate(estimators, run, *, start: Cold | Warm | None = None,
     dynamic_threshold  m/s²: |acc_kinematic_body| above it is dynamic.
     dipole_threshold   µT: |dipole field| above it is disturbed.
     gimbal_limit       rad: |pitch| beyond it leaves roll and yaw out.
+    verbose            print the evaluation's progress to stderr (default).
     """
     run = run if isinstance(run, Run) else Run.load(run)
     metadata = run.metadata
@@ -95,19 +99,6 @@ def evaluate(estimators, run, *, start: Cold | Warm | None = None,
                  dynamic_threshold, dipole_threshold, gimbal_limit)
 
     entries, series = {}, {}
-    for label, estimator in labelled:
-        trace = _harness.run(estimator, inputs, start)
-        if isinstance(trace, str):
-            entries[label] = {**heads[label], "start": start.describe(),
-                              "refused": trace}
-            continue
-        try:
-            entries[label], series[label] = span.score(trace, heads[label],
-                                                       inputs.env)
-        except ValueError as error:                 # a singular covariance
-            entries[label] = {**heads[label], "start": start.describe(),
-                              "refused": f"invalid covariance: {error}"}
-
     report = {
         "schema_version": schema.Schema.REPORT_CURRENT,
         "run": None if run.path is None else str(run.path),
@@ -130,6 +121,32 @@ def evaluate(estimators, run, *, start: Cold | Warm | None = None,
         "angle_units": "deg",
         "estimators": entries,
     }
+
+    display = Display(verbose)
+    display.header(report, duration = float(t[-1]))
+    for number, (label, estimator) in enumerate(labelled):
+        display.estimator(label, first = number == 0)
+        began = time.perf_counter()
+        try:
+            trace = _harness.run(estimator, inputs, start,
+                                 progress = display.progress if display.tty else None)
+        except BaseException:
+            display.interrupted()
+            raise
+        if isinstance(trace, str):
+            entries[label] = {**heads[label], "start": start.describe(),
+                              "refused": trace}
+            display.refused(trace)
+            continue
+        try:
+            entries[label], series[label] = span.score(trace, heads[label],
+                                                       inputs.env)
+        except ValueError as error:                 # a singular covariance
+            entries[label] = {**heads[label], "start": start.describe(),
+                              "refused": f"invalid covariance: {error}"}
+            display.refused(entries[label]["refused"])
+            continue
+        display.done(entries[label], time.perf_counter() - began)
     return Result(report, series, span.t, span.windows, span.gimbal)
 
 

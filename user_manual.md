@@ -330,6 +330,9 @@ again = load_run("run.zip")
 - **A run is read-only**: `run.arrays` maps each name to an array that cannot
   be written, and `run.metadata` returns a copy. `run.truth_only` and
   `run.violated` say what kind of run it is.
+- **It says what it built**: one line on stderr, with the run's length and
+  how long it took, and an orange `CONSTRAINTS VIOLATED` line if the
+  trajectory broke a `warn` limit. `verbose = False` silences it.
 - A refused file names itself and the offending field, e.g.
   `profile.json: gyroscope noise kind 'pinkk' is not registered; …`.
 
@@ -460,11 +463,19 @@ result = evaluate(
     dynamic_threshold = 1.0,               # m/s²
     dipole_threshold = 1.0,                # µT
     gimbal_limit = np.deg2rad(85.0),       # rad
+    verbose = True,                        # progress on stderr
 )
 ```
 
 Every keyword is optional; the values above are the defaults, and the report
 records the ones used.
+
+While it runs, `evaluate` prints the run it is scoring, then each filter in
+turn: a progress bar while it runs, then a result line — green with its time,
+total error and convergence, or orange with the reason it was refused. The
+bar and the colours appear only in a terminal (and colour not under
+`NO_COLOR`); piped or logged, the same lines arrive as plain text. Output
+goes to stderr, so whatever your script prints stays its own.
 
 ### 7.1 Labels
 
