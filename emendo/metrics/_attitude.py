@@ -219,20 +219,15 @@ def convergence_time(error: np.ndarray, t: np.ndarray) -> float:
     if not below.any():
         return float("nan")
 
-    for i in range(error.size):
-        if not below[i]:
-            continue
-        # Everything from here to the end of the window must stay below. A run
-        # that ends inside the window has not demonstrated it, so the tail is
-        # not counted as convergence.
-        end = t[i] + window
-        if t[-1] < end:
-            return float("nan")
-        span = (t >= t[i]) & (t <= end)
-        if below[span].all():
-            return float(t[i])
-
-    return float("nan")
+    # Each instant holds if the error stays below up to a full window later. A
+    # run that ends inside the window has not demonstrated it, so the tail is
+    # not counted as convergence. Counting the samples above the threshold
+    # (cumulative sum) checks every instant at once: O(n), not O(n^2).
+    above = np.concatenate(([0], np.cumsum(~below)))
+    end = np.searchsorted(t, t + window, side = "right")    # first sample past each window
+    held = below & (t + window <= t[-1]) & (above[end] == above[:-1])
+    first = np.flatnonzero(held)
+    return float(t[first[0]]) if first.size else float("nan")
 
 
 def steady_state_error(error: np.ndarray) -> float:
